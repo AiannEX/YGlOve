@@ -1,118 +1,366 @@
+-- High-level wrapper around an ocgcore duel. No FFI knowledge required:
+--   local duel = Duel.new({ lp = 8000 })
+--   duel:addDeck(0, { 1234, 5678 }, { 9999 })
+--   duel:start()
+--   local status, messages = duel:run()   -- messages = { { type = 4, data = "<bytes>" }, ... }
+--   duel:setResponse(0)
 local engine = require("src.engine.ffi")
+local db = require("src.engine.db")
+local constant = require("src.engine.constants")
+local files = require("src.engine.files")
 
-local ffi = engine.ffi
-local core = engine.core
+local ffi, core, paths = engine.ffi, engine.core, engine.paths
 
 local Duel = {}
 Duel.__index = Duel
 
--- Placeholder card reader.
--- We'll connect this to the card database later.
-local cardReader = ffi.cast(
-    "OCG_DataReader",
-    function(payload, code, data)
-        -- Card data is already zero-initialized by the core.
-        -- TODO: Retrieve actual card information from cards.cdb.
+-- Set to true to also log missing card scripts (c<code>.lua).
+Duel.verbose = false
+
+-- Scripts loaded into every new duel, in order.
+Duel.baseScripts = { "constant.lua", "utility.lua" }
+
+local suppressYieldError = false
+
+-- Called as handler(message, logType) for core/script logs. Replace it to route logs elsewhere.
+-- The core complains once per card that has no script (vanilla monsters); that is not an error.
+Duel.logHandler = function(message, logType)
+    if suppressYieldError and message:find("yield from outside a coroutine", 1, true) then return end
+    if not Duel.verbose and message:find("initial_effect): attempt to call an error function", 1, true) then
+        return
     end
-)
+    print(("[ocgcore:%d] %s"):format(logType, message))
+end
 
--- Script reader.
-local scriptReader = ffi.cast(
-    "OCG_ScriptReader",
-    function(payload, duel, name)
-        local scriptName = ffi.string(name)
+-- setcodes arrays handed to the core must stay valid until cardReaderDone.
+local cardKeepAlive = {}
 
-        local success, contents = pcall(
-            love.filesystem.read,
-            scriptName
-        )
-
-        if not success or not contents then
-            print("Could not find script:", scriptName)
-            return 0
+local function protect(fn, fallback)
+    return function(...)
+        local ok, result = pcall(fn, ...)
+        if not ok then
+            print("[engine] callback error: " .. tostring(result))
+            return fallback
         end
-
-        local result = core.OCG_LoadScript(
-            duel,
-            contents,
-            #contents,
-            scriptName
-        )
-
         return result
     end
-)
+end
 
-function Duel.new()
+-- Callbacks are module-level so they are never garbage collected while a duel exists.
+local cardReader = ffi.cast("OCG_DataReader", protect(function(_, code, data)
+    local card = db.getCard(code)
+    if not card then return end
+
+    data.code = card.code
+    data.alias = card.alias
+    data.type = card.type
+    data.level = card.level
+    data.attribute = card.attribute
+    data.race = card.race
+    data.attack = card.attack
+    data.defense = card.defense
+    data.lscale = card.lscale
+    data.rscale = card.rscale
+    data.link_marker = card.link_marker
+
+    local count = #card.setcodes
+    if count > 0 then
+        local setcodes = ffi.new("uint16_t[?]", count + 1) -- zero-terminated
+        for i = 1, count do setcodes[i - 1] = card.setcodes[i] end
+        cardKeepAlive[code] = setcodes
+        data.setcodes = setcodes
+    end
+end))
+
+local cardReaderDone = ffi.cast("OCG_DataReaderDone", protect(function(_, data)
+    cardKeepAlive[data.code] = nil
+end))
+
+-- Scripts are found by file name anywhere under assets/scripts (all subfolders). When the same
+-- name exists in several folders, the one closest to the root wins, then alphabetical order.
+local scriptIndex
+
+local function indexScripts()
+    scriptIndex = files.index("assets/scripts", function(name)
+        return name:lower():match("%.lua$") and name or nil
+    end)
+end
+
+-- Forget the cached script list (call after adding scripts while the game is running).
+function Duel.refreshScripts() scriptIndex = nil end
+
+local function readFile(path)
+    local file = io.open(path, "rb")
+    if not file then return nil end
+    local contents = file:read("*a")
+    file:close()
+    return contents
+end
+
+local function readScript(name)
+    local rest = name:gsub("\\", "/"):gsub("^%./", ""):gsub("^script/", "")
+    local contents = readFile(paths.scripts .. "/" .. rest) -- exact relative path first
+    if contents then return contents end
+
+    if not scriptIndex then indexScripts() end
+    local found = scriptIndex[rest:match("([^/]+)$")]
+    return found and readFile(paths.root .. "/" .. found) or nil
+end
+
+local scriptReader = ffi.cast("OCG_ScriptReader", protect(function(_, duel, name)
+    local scriptName = ffi.string(name)
+    local contents = readScript(scriptName)
+    if not contents then
+        -- The core probes c<code>.lua for every card (and c0.lua for its internal dummy card);
+        -- cards without a script are normal, so only report missing support scripts.
+        if Duel.verbose or not scriptName:match("c%d+%.lua$") then
+            print("[engine] could not find script: " .. scriptName)
+        end
+        return 0
+    end
+    return core.OCG_LoadScript(duel, contents, #contents, scriptName)
+end, 0))
+
+local logHandler = ffi.cast("OCG_LogHandler", protect(function(_, message, logType)
+    if Duel.logHandler then Duel.logHandler(ffi.string(message), logType) end
+end))
+
+-- Four non-zero 53-bit values for the core's RNG, mixed from several sources so duels started
+-- in the same second still differ.
+local function randomSeed()
+    local address = tonumber((tostring({}):match("0x(%x+)")) or "0", 16) or 0
+    local low = (os.time() + address) % 4294967296
+    local high = (math.floor(os.clock() * 1e6) + address * 31) % 4294967296
+    local generator = love.math.newRandomGenerator(low, high)
+    local seed = {}
+    for i = 1, 4 do
+        seed[i] = math.floor(generator:random() * 2 ^ 53)
+        if seed[i] == 0 then seed[i] = i end
+    end
+    return seed
+end
+
+local function configurePlayer(target, opts, defaults)
+    opts = opts or {}
+    target.startingLP = opts.lp or defaults.lp or 8000
+    target.startingDrawCount = opts.startHand or defaults.startHand or 5
+    target.drawCountPerTurn = opts.draw or defaults.draw or 1
+end
+
+-- Returns the (major, minor) version of the loaded core.
+function Duel.version()
+    local major, minor = ffi.new("int[1]"), ffi.new("int[1]")
+    core.OCG_GetVersion(major, minor)
+    return major[0], minor[0]
+end
+
+-- Options (all optional):
+--   seed = {n1, n2, n3, n4} (non-zero), flags = number/cdata (default constant.DUEL_MODE_MR5),
+--   lp, startHand, draw = defaults for both players, team1 / team2 = { lp, startHand, draw },
+--   unsafeLibraries = boolean (default false)
+function Duel.new(opts)
+    opts = opts or {}
+
+    if not db.isOpen() then db.openDirectory() end
+
     local options = ffi.new("OCG_DuelOptions[1]")
+    local o = options[0]
 
-    -- RNG seed: all four values must not be zero.
-    options[0].seed[0] = 12345
-    options[0].seed[1] = 67890
-    options[0].seed[2] = 13579
-    options[0].seed[3] = 24680
+    local seed = opts.seed or randomSeed()
+    for i = 0, 3 do o.seed[i] = seed[i + 1] end
 
-    options[0].flags = 0
+    o.flags = opts.flags or constant.DUEL_MODE_MR5
+    configurePlayer(o.team1, opts.team1, opts)
+    configurePlayer(o.team2, opts.team2, opts)
 
-    -- Player 1 defaults
-    options[0].team1.startingLP = 8000
-    options[0].team1.startingDrawCount = 5
-    options[0].team1.drawCountPerTurn = 1
+    o.cardReader = cardReader
+    o.scriptReader = scriptReader
+    o.logHandler = logHandler
+    o.cardReaderDone = cardReaderDone
+    o.enableUnsafeLibraries = opts.unsafeLibraries and 1 or 0
 
-    -- Player 2 defaults
-    options[0].team2.startingLP = 8000
-    options[0].team2.startingDrawCount = 5
-    options[0].team2.drawCountPerTurn = 1
-
-    -- Required callbacks
-    options[0].cardReader = cardReader
-    options[0].scriptReader = scriptReader
-
-    -- Disable unsafe Lua libraries.
-    options[0].enableUnsafeLibraries = 1
-
-    local duelPtr = ffi.new("OCG_Duel[1]")
-
-    local status = core.OCG_CreateDuel(
-        duelPtr,
-        options
-    )
-
+    local ptr = ffi.new("OCG_Duel[1]")
+    local status = core.OCG_CreateDuel(ptr, options)
     if status ~= 0 then
-        error("Failed to create duel! Status: " .. status)
+        error("Failed to create duel! Status: " .. status, 2)
     end
 
     local self = setmetatable({}, Duel)
-
-    self.handle = duelPtr[0]
+    self.handle = ffi.gc(ptr[0], core.OCG_DestroyDuel)
     self.started = false
+    self.seed = seed
 
+    -- The core does not load its own support scripts; utility.lua pulls in the proc_*.lua files.
+    for _, name in ipairs(Duel.baseScripts) do
+        local contents = readScript(name)
+        if not contents then
+            print("[engine] missing base script: " .. name .. " (expected in assets/scripts)")
+        elseif not self:loadScript(name, contents) then
+            print("[engine] failed to load base script: " .. name)
+        end
+    end
     return self
 end
 
-function Duel:start()
-    if self.started then
-        return
-    end
+-- Adds a card. Fields: code, team (0/1, default 0), duelist (default 0), controller (default team),
+-- location (default DECK), sequence (default 0), position (default FACEDOWN_DEFENSE).
+function Duel:addCard(card)
+    local info = ffi.new("OCG_NewCardInfo[1]")
+    local team = card.team or 0
+    info[0].team = team
+    info[0].duelist = card.duelist or 0
+    info[0].code = card.code
+    info[0].con = card.controller or team
+    info[0].loc = card.location or constant.LOCATION.DECK
+    info[0].seq = card.sequence or 0
+    info[0].pos = card.position or constant.POSITION.FACEDOWN_DEFENSE
+    core.OCG_DuelNewCard(self.handle, info)
+end
 
+-- Adds a main deck and extra deck (arrays of card codes) for a player (0 or 1).
+-- The core keeps cards in the order they are added, so pass shuffle = true (or call
+-- shuffleDeck afterwards) to randomize the main deck with the duel's seeded RNG.
+function Duel:addDeck(player, main, extra, shuffle)
+    for _, code in ipairs(main or {}) do
+        self:addCard({ code = code, team = player, location = constant.LOCATION.DECK })
+    end
+    for _, code in ipairs(extra or {}) do
+        self:addCard({ code = code, team = player, location = constant.LOCATION.EXTRA })
+    end
+    if shuffle then self:shuffleDeck(player) end
+end
+
+-- Loads a script from a string. Returns true on success.
+function Duel:loadScript(name, source)
+    return core.OCG_LoadScript(self.handle, source, #source, name) ~= 0
+end
+
+-- Shuffles a player's main deck using the core's RNG (same as a card effect would).
+-- Duel.ShuffleDeck tries to yield, which is only valid inside a running duel; the shuffle itself
+-- is already done by then, so that one expected error is swallowed.
+function Duel:shuffleDeck(player)
+    suppressYieldError = true
+    self:loadScript("shuffle.lua", ("Duel.ShuffleDeck(%d)"):format(player))
+    suppressYieldError = false
+end
+
+function Duel:start()
+    if self.started then return end
     core.OCG_StartDuel(self.handle)
     self.started = true
+end
 
-    print("Duel started!")
+-- Runs one processing step. Returns a constant.DUEL_STATUS value.
+function Duel:process()
+    return core.OCG_DuelProcess(self.handle)
+end
+
+-- Returns the pending raw message buffer as a Lua string (empty if none).
+function Duel:getRawMessages()
+    local length = ffi.new("uint32_t[1]")
+    local buffer = core.OCG_DuelGetMessage(self.handle, length)
+    if buffer == nil or length[0] == 0 then return "" end
+    return ffi.string(buffer, length[0])
+end
+
+-- Returns pending messages as an array of { type = number, data = string }.
+function Duel:getMessages()
+    local raw = self:getRawMessages()
+    local messages, pos = {}, 1
+    while pos + 4 <= #raw + 1 do
+        local length = ffi.cast("const uint32_t*", ffi.cast("const char*", raw) + pos - 1)[0]
+        if length == 0 or pos + 4 + length - 1 > #raw then break end
+        messages[#messages + 1] = {
+            type = raw:byte(pos + 4),
+            data = raw:sub(pos + 5, pos + 3 + length),
+        }
+        pos = pos + 4 + length
+    end
+    return messages
+end
+
+-- Processes until the core needs a response (or the duel ends).
+-- Returns the final status and every message produced along the way.
+function Duel:run()
+    local all = {}
+    while true do
+        local status = self:process()
+        for _, message in ipairs(self:getMessages()) do
+            all[#all + 1] = message
+        end
+        if status ~= constant.DUEL_STATUS.CONTINUE then
+            return status, all
+        end
+    end
+end
+
+-- Sends a response. Accepts an integer (sent as uint32), a string of raw bytes,
+-- or an array of byte values.
+function Duel:setResponse(response)
+    local buffer, length
+    if type(response) == "number" then
+        buffer = ffi.new("uint32_t[1]", response)
+        length = 4
+    elseif type(response) == "string" then
+        buffer, length = response, #response
+    else
+        length = #response
+        buffer = ffi.new("uint8_t[?]", length)
+        for i = 1, length do buffer[i - 1] = response[i] end
+    end
+    core.OCG_DuelSetResponse(self.handle, buffer, length)
+end
+
+function Duel:queryCount(team, location)
+    return core.OCG_DuelQueryCount(self.handle, team, location)
+end
+
+local function queryInfo(info)
+    local q = ffi.new("OCG_QueryInfo[1]")
+    q[0].flags = info.flags
+    q[0].con = info.controller or 0
+    q[0].loc = info.location or 0
+    q[0].seq = info.sequence or 0
+    q[0].overlay_seq = info.overlaySequence or 0
+    return q
+end
+
+local function bufferToString(buffer, length)
+    if buffer == nil or length[0] == 0 then return "" end
+    return ffi.string(buffer, length[0])
+end
+
+-- Query helpers return the raw query buffer as a string.
+-- info = { flags, controller, location, sequence, overlaySequence }
+function Duel:query(info)
+    local length = ffi.new("uint32_t[1]")
+    return bufferToString(core.OCG_DuelQuery(self.handle, length, queryInfo(info)), length)
+end
+
+function Duel:queryLocation(info)
+    local length = ffi.new("uint32_t[1]")
+    return bufferToString(core.OCG_DuelQueryLocation(self.handle, length, queryInfo(info)), length)
+end
+
+function Duel:queryField()
+    local length = ffi.new("uint32_t[1]")
+    return bufferToString(core.OCG_DuelQueryField(self.handle, length), length)
 end
 
 function Duel:destroy()
     if self.handle ~= nil then
-        core.OCG_DestroyDuel(self.handle)
+        core.OCG_DestroyDuel(ffi.gc(self.handle, nil))
         self.handle = nil
         self.started = false
     end
 end
 
--- Keep callback objects alive for the lifetime of the engine.
-Duel.callbacks = {
-    cardReader = cardReader,
-    scriptReader = scriptReader
-}
+-- LuaJIT cannot run FFI callbacks from inside JIT-compiled code, and the core calls back into
+-- Lua (card/script readers, log handler) from almost every one of these functions.
+if jit then
+    for _, fn in pairs(Duel) do
+        if type(fn) == "function" then jit.off(fn) end
+    end
+end
 
 return Duel
