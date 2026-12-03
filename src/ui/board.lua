@@ -1,12 +1,15 @@
 -- Draws the duel field from a Field snapshot and records hit targets for mouse input.
--- Perspective: `viewer` (0/1) is shown at the bottom; their opponent at the top.
+-- Perspective: `viewer` (0/1) is shown at the bottom; their opponent at the top, with every one of the
+-- opponent's cards turned 180 degrees (K.BOARD.OPPONENT_ROTATION) so it reads from their side of the table.
 --
 -- Cards in the hand and the monster / spell & trap zones are drawn as Sprites (src/ui/sprite.lua).
 -- Whenever a new snapshot arrives the board matches its cards to the previous sprites, so cards
 -- slide, turn over and rotate to their new place; new cards fly in and vanished ones fly out.
 -- Hit targets always use the final (logical) rectangles, so clicking never depends on animation.
+-- All layout numbers live in src/engine/luaconstants.lua (K.BOARD, K.ZONE).
 local bit = require("bit")
 local C = require("src.engine.constants")
+local K = require("src.engine.luaconstants")
 local gfx = require("src.ui.gfx")
 local Field = require("src.engine.field")
 local Sprite = require("src.ui.sprite")
@@ -15,24 +18,26 @@ local Board = {}
 Board.__index = Board
 
 local L = C.LOCATION
+local B, Z = K.BOARD, K.ZONE
 
 -- Layout, in virtual 1920x1080 pixels.
-local CW, CH = 96, 138         -- field card size
-local PITCH = 117              -- column pitch
-local LEFT = 225               -- x of column 0
-local HAND_W, HAND_H = 96, 138
-local OPP_HAND_W, OPP_HAND_H = 66, 96
+local CW, CH = B.CARD_W, B.CARD_H
+local PITCH, LEFT = B.PITCH, B.LEFT
+local HAND_W, HAND_H = B.HAND_W, B.HAND_H
+local OPP_HAND_W, OPP_HAND_H = B.OPP_HAND_W, B.OPP_HAND_H
+local FIELD_W = B.COLUMNS * PITCH - (PITCH - CW) -- width from the first column's left edge to the last one's right edge
 
-local ROW = {
-    oppHand = 6, oppST = 111, oppM = 258, emz = 405, myM = 552, mySTrow = 699, myHand = 852,
-}
+local ROW = B.ROW
 Board.ROW = ROW
 Board.CW, Board.CH = CW, CH
 
+local FACE_DOWN = bit.bor(C.POSITION.FACEDOWN_ATTACK, C.POSITION.FACEDOWN_DEFENSE)
+local DEFENSE = bit.bor(C.POSITION.FACEUP_DEFENSE, C.POSITION.FACEDOWN_DEFENSE)
+
 -- Animation timings (seconds).
-Board.MOVE_TIME = 0.3
-Board.FLIP_TIME = 0.25
-Board.NUDGE_TIME = 0.12
+Board.MOVE_TIME = B.MOVE_TIME
+Board.FLIP_TIME = B.FLIP_TIME
+Board.NUDGE_TIME = B.NUDGE_TIME
 
 function Board.new()
     return setmetatable({ targets = {}, sprites = {}, ghosts = {}, spriteOf = {} }, Board)
@@ -40,40 +45,58 @@ end
 
 -- Rect of a (column, row) cell; `top` mirrors the layout for the upper player.
 local function cell(col, rowY, top)
-    if top then col = 7 - col end
+    if top then col = (B.COLUMNS - 1) - col end
     return { x = LEFT + col * PITCH, y = rowY, w = CW, h = CH }
 end
 
 -- Rect of a zone for a controller relative to the viewer.
 function Board:zoneRect(viewer, controller, location, sequence)
     local top = controller ~= viewer
+    local COL = B.COL
     if location == L.MZONE then
-        if sequence >= 5 then
+        if sequence >= Z.EMZ_FIRST then
             -- extra monster zones are shared; slot 0 is the left one from player 1's seat
-            local slot = controller == 0 and (sequence - 5) or (6 - sequence)
+            local slot = controller == 0 and (sequence - Z.EMZ_FIRST) or (Z.EMZ_LAST - sequence)
             if viewer == 1 then slot = 1 - slot end
-            return cell(2 + slot * 2, ROW.emz, false)
+            return cell(B.EMZ_FIRST_COL + slot * B.EMZ_COL_STEP, ROW.emz, false)
         end
-        return cell(1 + sequence, top and ROW.oppM or ROW.myM, top)
+        return cell(COL.FIRST_ZONE + sequence, top and ROW.oppM or ROW.myM, top)
     elseif location == L.SZONE then
-        if sequence == 5 then return cell(0, top and ROW.oppST or ROW.mySTrow, top) end
-        if sequence > 5 then sequence = (sequence == 6) and 0 or 4 end
-        return cell(1 + sequence, top and ROW.oppST or ROW.mySTrow, top)
+        if sequence == Z.FIELD_SEQUENCE then return cell(COL.FIELD, top and ROW.oppST or ROW.mySTrow, top) end
+        if sequence > Z.FIELD_SEQUENCE then
+            -- the two Pendulum zones sit under the outermost Spell/Trap zones
+            sequence = (sequence == Z.PENDULUM_LEFT) and 0 or (Z.MAIN_ZONES - 1)
+        end
+        return cell(COL.FIRST_ZONE + sequence, top and ROW.oppST or ROW.mySTrow, top)
     elseif location == L.EXTRA then
-        return cell(0, top and ROW.oppM or ROW.myM, top)
+        return cell(COL.EXTRA, top and ROW.oppM or ROW.myM, top)
     elseif location == L.GRAVE then
-        return cell(6, top and ROW.oppM or ROW.myM, top)
+        return cell(COL.GRAVE, top and ROW.oppM or ROW.myM, top)
     elseif location == L.REMOVED then
-        return cell(7, top and ROW.oppM or ROW.myM, top)
+        return cell(COL.BANISHED, top and ROW.oppM or ROW.myM, top)
     elseif location == L.DECK then
-        return cell(6, top and ROW.oppST or ROW.mySTrow, top)
+        return cell(COL.DECK, top and ROW.oppST or ROW.mySTrow, top)
     end
 end
 
-local function faceDown(card) return bit.band(card.position or 0, 0x0A) ~= 0 end
+local function faceDown(card) return bit.band(card.position or 0, FACE_DOWN) ~= 0 end
 
 -- Whether the viewer may see the card's identity.
 Board.isVisible = Field.isVisible
+
+-- Rotation (radians) of a card owned by `controller` when `viewer` is looking: the opponent's cards are
+-- turned around. `defense` adds the quarter turn of a monster in defense position.
+function Board.rotationFor(viewer, controller, defense)
+    local rot = defense and B.DEFENSE_ROTATION or 0
+    if controller ~= viewer then rot = rot + B.OPPONENT_ROTATION end
+    return rot
+end
+
+-- True when the card is lying flat enough (0 or 180 degrees) for text to be drawn on it.
+local function isFlat(rot)
+    local turn = math.abs(rot) % math.pi
+    return turn < B.FLAT_EPSILON or math.pi - turn < B.FLAT_EPSILON
+end
 
 ----------------------------------------------------------------------------------------------
 -- Drawing helpers
@@ -82,76 +105,79 @@ Board.isVisible = Field.isVisible
 local function drawStats(card, b)
     local info = card.info
     if not info or bit.band(card.type or 0, C.TYPE.MONSTER) == 0 then return end
+    local S = B.STATS
     local label
     if bit.band(card.type, C.TYPE.LINK) ~= 0 then
         label = tostring(card.attack or 0)
     else
         label = ("%d/%d"):format(card.attack or 0, card.defense or 0)
     end
-    local f = gfx.font(15)
+    local f = gfx.font(S.FONT)
     love.graphics.setFont(f)
-    local w = f:getWidth(label) + 9
+    local w = f:getWidth(label) + S.PAD_X
     local x = b.x + (b.w - w) / 2
-    local y = b.y + b.h - 21
-    love.graphics.setColor(0, 0, 0, 0.75)
-    love.graphics.rectangle("fill", x, y, w, 20, 4, 4)
+    local y = b.y + b.h - S.OFFSET_Y
+    love.graphics.setColor(0, 0, 0, S.ALPHA)
+    love.graphics.rectangle("fill", x, y, w, S.HEIGHT, S.RADIUS, S.RADIUS)
     love.graphics.setColor(1, 1, 1)
-    love.graphics.print(label, x + 4, y + 2)
+    love.graphics.print(label, x + S.TEXT_X, y + S.TEXT_Y)
 end
 
 local function drawBadges(card, b)
-    local x = b.x + 3
+    local G = B.BADGE
+    local x = b.x + G.X
     if card.overlay and #card.overlay > 0 then
-        gfx.badge("x" .. #card.overlay, x, b.y + 3, 0.1, 0.1, 0.3)
-        x = x + 39
+        gfx.badge("x" .. #card.overlay, x, b.y + G.Y, G.OVERLAY[1], G.OVERLAY[2], G.OVERLAY[3])
+        x = x + G.STEP
     end
     local counters = 0
     for _, c in ipairs(card.counters or {}) do counters = counters + c.count end
-    if counters > 0 then gfx.badge("C" .. counters, x, b.y + 3, 0.4, 0.1, 0.1) end
+    if counters > 0 then gfx.badge("C" .. counters, x, b.y + G.Y, G.COUNTER[1], G.COUNTER[2], G.COUNTER[3]) end
 end
 
 -- Text, badges and highlight drawn on top of a card's sprite (they follow it while it moves).
 local function drawOverlay(entry, sprite)
     local card, b = entry.card, sprite:bounds()
-    if sprite.alpha < 0.95 then return end
+    if sprite.alpha < B.SETTLED_ALPHA then return end
     local settled = sprite.flip == 0
     if settled and entry.visible and entry.down then
-        love.graphics.setFont(gfx.font(15))
-        love.graphics.setColor(1, 1, 1, 0.9)
-        love.graphics.print("SET", b.x + 5, b.y + b.h - 20)
-    elseif settled and entry.visible and not entry.rotated and not entry.hand and math.abs(sprite.rot) < 0.05 then
+        love.graphics.setFont(gfx.font(B.SET_LABEL.FONT))
+        love.graphics.setColor(1, 1, 1, B.SET_LABEL.ALPHA)
+        love.graphics.print("SET", b.x + B.SET_LABEL.X, b.y + b.h - B.SET_LABEL.OFFSET_Y)
+    elseif settled and entry.visible and not entry.rotated and not entry.hand and isFlat(sprite.rot) then
         drawStats(card, b)
     end
     if not entry.hand then drawBadges(card, b) end
 
     local state = entry.state
     if state == "selectable" then
-        gfx.outline(b.x, b.y, b.w, b.h, 1, 0.85, 0.2)
+        gfx.highlight("SELECTABLE", b.x, b.y, b.w, b.h)
     elseif state == "selected" then
-        gfx.outline(b.x, b.y, b.w, b.h, 0.2, 1, 0.4, 6)
+        gfx.highlight("SELECTED", b.x, b.y, b.w, b.h, K.UI.OUTLINE.WIDTH_SELECTED)
     elseif state == "target" then
-        gfx.outline(b.x, b.y, b.w, b.h, 1, 0.3, 0.3)
+        gfx.highlight("TARGET", b.x, b.y, b.w, b.h)
     end
 end
 
 local function drawZoneFrame(rect, state, label)
-    love.graphics.setColor(0.16, 0.19, 0.27, 0.9)
-    love.graphics.rectangle("fill", rect.x, rect.y, rect.w, rect.h, 6, 6)
-    love.graphics.setColor(0.30, 0.35, 0.48)
-    love.graphics.rectangle("line", rect.x, rect.y, rect.w, rect.h, 6, 6)
+    local F = B.ZONE_FRAME
+    gfx.color(K.COLOR.ZONE_FILL)
+    love.graphics.rectangle("fill", rect.x, rect.y, rect.w, rect.h, F.RADIUS, F.RADIUS)
+    gfx.color(K.COLOR.ZONE_BORDER)
+    love.graphics.rectangle("line", rect.x, rect.y, rect.w, rect.h, F.RADIUS, F.RADIUS)
     if label then
-        love.graphics.setFont(gfx.font(15))
-        love.graphics.setColor(0.45, 0.5, 0.62)
-        love.graphics.printf(label, rect.x, rect.y + rect.h / 2 - 9, rect.w, "center")
+        love.graphics.setFont(gfx.font(F.LABEL_FONT))
+        gfx.color(K.COLOR.ZONE_LABEL)
+        love.graphics.printf(label, rect.x, rect.y + rect.h / 2 - F.LABEL_OFFSET, rect.w, "center")
     end
     if state == "selectable" then
-        gfx.outline(rect.x, rect.y, rect.w, rect.h, 1, 0.85, 0.2)
-        love.graphics.setColor(1, 0.85, 0.2, 0.18)
-        love.graphics.rectangle("fill", rect.x, rect.y, rect.w, rect.h, 6, 6)
+        gfx.highlight("SELECTABLE", rect.x, rect.y, rect.w, rect.h)
+        gfx.color(K.COLOR.HIGHLIGHT.SELECTABLE, F.SELECTABLE_TINT)
+        love.graphics.rectangle("fill", rect.x, rect.y, rect.w, rect.h, F.RADIUS, F.RADIUS)
     elseif state == "selected" then
-        gfx.outline(rect.x, rect.y, rect.w, rect.h, 0.2, 1, 0.4, 6)
-        love.graphics.setColor(0.2, 1, 0.4, 0.25)
-        love.graphics.rectangle("fill", rect.x, rect.y, rect.w, rect.h, 6, 6)
+        gfx.highlight("SELECTED", rect.x, rect.y, rect.w, rect.h, K.UI.OUTLINE.WIDTH_SELECTED)
+        gfx.color(K.COLOR.HIGHLIGHT.SELECTED, F.SELECTED_TINT)
+        love.graphics.rectangle("fill", rect.x, rect.y, rect.w, rect.h, F.RADIUS, F.RADIUS)
     end
 end
 
@@ -176,10 +202,10 @@ function Board:drawPile(snapshot, viewer, controller, location, topUp, state)
         local top = cards[#cards]
         local visible = topUp and Board.isVisible(top, viewer)
         gfx.drawCardAt(visible and top.code or 0, rect.x + rect.w / 2, rect.y + rect.h / 2, rect.w, rect.h,
-            { faceDown = not visible, sleeve = gfx.sleeveFor(controller) })
-        gfx.badge(tostring(#cards), rect.x + 3, rect.y + 3, 0, 0, 0)
+            { faceDown = not visible, sleeve = gfx.sleeveFor(controller), opponent = controller ~= viewer })
+        gfx.badge(tostring(#cards), rect.x + B.PILE_BADGE, rect.y + B.PILE_BADGE, 0, 0, 0)
     end
-    if state == "selectable" then gfx.outline(rect.x, rect.y, rect.w, rect.h, 1, 0.85, 0.2) end
+    if state == "selectable" then gfx.highlight("SELECTABLE", rect.x, rect.y, rect.w, rect.h) end
     self:addTarget(rect, { pile = { controller = controller, location = location, name = name } })
 end
 
@@ -194,23 +220,24 @@ function Board:layout(snapshot, viewer, cardState)
 
     local function add(card, rect, extra)
         local visible = Board.isVisible(card, viewer)
-        local rotated = card.location == L.MZONE and bit.band(card.position or 0, 0x0C) ~= 0
+        local rotated = card.location == L.MZONE and bit.band(card.position or 0, DEFENSE) ~= 0
         local entry = {
             card = card, visible = visible, down = faceDown(card), code = visible and card.code or 0,
             rotated = rotated, state = cardState(card), hand = extra and extra.hand or false,
         }
         local cx, cy = rect.x + rect.w / 2, rect.y + rect.h / 2
         entry.goal = {
-            x = cx, y = cy, w = rect.w, h = rect.h, rot = rotated and -math.pi / 2 or 0,
-            lift = entry.state == "selectable" and 8 or 3,
+            x = cx, y = cy, w = rect.w, h = rect.h, rot = Board.rotationFor(viewer, card.controller, rotated),
+            lift = entry.state == "selectable" and B.LIFT_SELECTABLE or B.LIFT_DEFAULT,
         }
+        -- a half turn does not change the footprint, a quarter turn swaps width and height
         entry.hit = rotated and { x = cx - rect.h / 2, y = cy - rect.w / 2, w = rect.h, h = rect.w } or rect
         entries[#entries + 1] = entry
     end
 
     for controller = 0, 1 do
         local player = snapshot.players[controller]
-        for seq = 0, 7 do
+        for seq = 0, Z.SEQUENCE_MAX do
             for _, loc in ipairs({ L.MZONE, L.SZONE }) do
                 local card = (loc == L.MZONE and player.mzone or player.szone)[seq]
                 if card then add(card, self:zoneRect(viewer, controller, loc, seq)) end
@@ -218,20 +245,20 @@ function Board:layout(snapshot, viewer, cardState)
         end
     end
 
-    local avail = 960
+    local avail = B.HAND_SPAN
     local hand = snapshot.players[viewer].hand
     local n = #hand
-    local pitch = n > 1 and math.min(HAND_W + 12, (avail - HAND_W) / (n - 1)) or 0
-    local x0 = LEFT + (8 * PITCH - 21 - (HAND_W + pitch * (n - 1))) / 2
+    local pitch = n > 1 and math.min(HAND_W + B.HAND_GAP, (avail - HAND_W) / (n - 1)) or 0
+    local x0 = LEFT + (FIELD_W - (HAND_W + pitch * (n - 1))) / 2
     for i, card in ipairs(hand) do
-        local lift = cardState(card) == "selectable" and -12 or 0
+        local lift = cardState(card) == "selectable" and -B.HAND_LIFT or 0
         add(card, { x = x0 + (i - 1) * pitch, y = ROW.myHand + lift, w = HAND_W, h = HAND_H }, { hand = true })
     end
 
     local other = snapshot.players[1 - viewer].hand
     local m = #other
-    local opitch = m > 1 and math.min(OPP_HAND_W + 9, (avail - OPP_HAND_W) / (m - 1)) or 0
-    local ox0 = LEFT + (8 * PITCH - 21 - (OPP_HAND_W + opitch * (m - 1))) / 2
+    local opitch = m > 1 and math.min(OPP_HAND_W + B.OPP_HAND_GAP, (avail - OPP_HAND_W) / (m - 1)) or 0
+    local ox0 = LEFT + (FIELD_W - (OPP_HAND_W + opitch * (m - 1))) / 2
     for i, card in ipairs(other) do
         add(card, { x = ox0 + (i - 1) * opitch, y = ROW.oppHand, w = OPP_HAND_W, h = OPP_HAND_H }, { hand = true })
     end
@@ -242,7 +269,7 @@ end
 -- Sprites: matching cards between snapshots and starting their animations
 ----------------------------------------------------------------------------------------------
 
-local function slotKey(c, l, s) return c * 10000000 + l * 10000 + s end
+local function slotKey(c, l, s) return c * K.KEY.CONTROLLER + l * K.KEY.LOCATION + s end
 
 local function countCode(list, code)
     local n = 0
@@ -286,7 +313,7 @@ local function steer(sprite, goal)
         return
     end
     sprite.goal = goal
-    local far = math.abs(sprite.x - goal.x) + math.abs(sprite.y - goal.y) > 30
+    local far = math.abs(sprite.x - goal.x) + math.abs(sprite.y - goal.y) > B.FAR_DISTANCE
     local time = far and Board.MOVE_TIME or Board.NUDGE_TIME
     sprite:animate({ x = goal.x, y = goal.y, w = goal.w, h = goal.h, rot = goal.rot, lift = goal.lift }, time)
 end
@@ -307,7 +334,7 @@ end
 local function distance(sprite, card)
     local s = sprite.slot
     if s.controller ~= card.controller then return nil end
-    return (s.location == card.location and 0 or 1000) + math.abs(s.sequence - card.sequence)
+    return (s.location == card.location and 0 or B.OTHER_LOCATION_PENALTY) + math.abs(s.sequence - card.sequence)
 end
 
 function Board:reconcile(entries, snapshot, viewer)
@@ -411,16 +438,18 @@ function Board:spawn(entry, oldSnapshot, snapshot, viewer)
 
     local sprite
     if originLocation then
+        -- starts out lying the way that pile's cards lie (so a card drawn by the opponent is already upside down)
         local rect = self:zoneRect(viewer, originController, originLocation, 0)
         local hiddenOrigin = originLocation == L.DECK or originLocation == L.EXTRA
         sprite = newSprite(entry, rect.x + rect.w / 2, rect.y + rect.h / 2, {
-            w = rect.w, h = rect.h, rot = 0, faceDown = hiddenOrigin or not entry.visible,
+            w = rect.w, h = rect.h, rot = Board.rotationFor(viewer, originController, false),
+            faceDown = hiddenOrigin or not entry.visible,
             code = entry.code, sleeve = gfx.sleeveFor(originController),
         })
         sprite:animate({ x = goal.x, y = goal.y, w = goal.w, h = goal.h, rot = goal.rot, lift = goal.lift },
             Board.MOVE_TIME)
     else
-        sprite = newSprite(entry, nil, nil, { scale = 0.7, alpha = 0 })
+        sprite = newSprite(entry, nil, nil, { scale = B.SPAWN_SCALE, alpha = 0 })
         sprite:animate({ scale = 1, alpha = 1 }, Board.MOVE_TIME)
     end
     sprite.slot = { controller = card.controller, location = card.location, sequence = card.sequence }
@@ -441,11 +470,13 @@ function Board:retire(sprite, oldSnapshot, snapshot, viewer)
     self.ghosts[#self.ghosts + 1] = sprite
     if location then
         local rect = self:zoneRect(viewer, controller, location, 0)
-        sprite:animate({ x = rect.x + rect.w / 2, y = rect.y + rect.h / 2, w = rect.w, h = rect.h, rot = 0 },
-            Board.MOVE_TIME)
-        sprite:animate({ alpha = 0 }, 0.08, { delay = Board.MOVE_TIME - 0.08, onDone = remove })
+        sprite:animate({
+            x = rect.x + rect.w / 2, y = rect.y + rect.h / 2, w = rect.w, h = rect.h,
+            rot = Board.rotationFor(viewer, controller, false),
+        }, Board.MOVE_TIME)
+        sprite:animate({ alpha = 0 }, B.PILE_FADE_TIME, { delay = Board.MOVE_TIME - B.PILE_FADE_TIME, onDone = remove })
     else
-        sprite:animate({ alpha = 0, scale = 0.8 }, Board.MOVE_TIME, { onDone = remove })
+        sprite:animate({ alpha = 0, scale = B.RETIRE_SCALE }, Board.MOVE_TIME, { onDone = remove })
     end
 end
 
@@ -474,16 +505,16 @@ function Board:draw(snapshot, viewer, ctx)
 
     -- zone frames and piles
     for controller = 0, 1 do
-        for seq = 0, 4 do
+        for seq = 0, Z.MAIN_ZONES - 1 do
             for _, loc in ipairs({ L.MZONE, L.SZONE }) do
                 local rect = self:zoneRect(viewer, controller, loc, seq)
                 drawZoneFrame(rect, zoneState(controller, loc, seq))
                 self:addTarget(rect, { zone = { controller = controller, location = loc, sequence = seq } })
             end
         end
-        local fieldRect = self:zoneRect(viewer, controller, L.SZONE, 5)
-        drawZoneFrame(fieldRect, zoneState(controller, L.SZONE, 5), "Field")
-        self:addTarget(fieldRect, { zone = { controller = controller, location = L.SZONE, sequence = 5 } })
+        local fieldRect = self:zoneRect(viewer, controller, L.SZONE, Z.FIELD_SEQUENCE)
+        drawZoneFrame(fieldRect, zoneState(controller, L.SZONE, Z.FIELD_SEQUENCE), "Field")
+        self:addTarget(fieldRect, { zone = { controller = controller, location = L.SZONE, sequence = Z.FIELD_SEQUENCE } })
 
         self:drawPile(snapshot, viewer, controller, L.GRAVE, true, pileState(controller, L.GRAVE))
         self:drawPile(snapshot, viewer, controller, L.REMOVED, true, pileState(controller, L.REMOVED))
@@ -493,11 +524,11 @@ function Board:draw(snapshot, viewer, ctx)
 
     -- extra monster zone frames drawn under their cards
     for slot = 0, 1 do
-        local rect = cell(2 + slot * 2, ROW.emz, false)
+        local rect = cell(B.EMZ_FIRST_COL + slot * B.EMZ_COL_STEP, ROW.emz, false)
         local slot0 = viewer == 1 and 1 - slot or slot -- slot as seen from player 1's seat
         local zone = {
-            controller = 0, location = L.MZONE, sequence = 5 + slot0,
-            alt = { controller = 1, location = L.MZONE, sequence = 6 - slot0 },
+            controller = 0, location = L.MZONE, sequence = Z.EMZ_FIRST + slot0,
+            alt = { controller = 1, location = L.MZONE, sequence = Z.EMZ_LAST - slot0 },
         }
         drawZoneFrame(rect, zoneState(zone.controller, zone.location, zone.sequence)
             or zoneState(zone.alt.controller, zone.alt.location, zone.alt.sequence), "EMZ")

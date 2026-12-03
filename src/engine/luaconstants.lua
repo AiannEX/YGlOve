@@ -1,0 +1,457 @@
+-- Constants for the LÖVE frontend: layout, sizes, fonts, colours, timings and a few protocol magic numbers.
+-- (Constants for the OCG core itself live in src/engine/constants.lua.)
+--
+--   local K = require("src.engine.luaconstants")
+--   K.BOARD.CARD_W            -- sizes and positions are in the virtual 1920x1080 canvas (see src/ui/gfx.lua)
+--   gfx.color(K.COLOR.TITLE)  -- colours are { r, g, b [, a] } with components 0..1
+--
+-- Change a number here and every screen that uses it follows. Fonts: drop a .ttf at K.FONT.PATH to replace
+-- LÖVE's built-in font everywhere.
+
+local K = {}
+
+local function rgb(r, g, b, a) return { r / 255, g / 255, b / 255, a } end
+
+----------------------------------------------------------------------------------------------
+-- Screen and fonts
+----------------------------------------------------------------------------------------------
+
+K.SCREEN = { W = 1920, H = 1080 }
+
+K.FONT = {
+    PATH = "assets/fonts/ui.ttf", -- optional; the built-in font is used when this file does not exist
+    XS = 14, SM = 16, MD = 18, LG = 20, XL = 22, XXL = 24,
+    H3 = 28, H2 = 30, H1 = 42, LP = 44, HERO = 52, HUGE = 66, TITLE = 84,
+}
+
+K.PATH = {
+    PICS = "assets/pics",
+    SLEEVES = { "assets/sleeve", "assets/pics/sleeve" },
+    IGNORED_PIC_DIRS = { field = true, sleeve = true }, -- folders under PICS that hold something other than card art
+    COVER_NAME = "cover",                               -- picture used as a card back when there is no sleeve
+}
+
+----------------------------------------------------------------------------------------------
+-- Colours
+----------------------------------------------------------------------------------------------
+
+K.COLOR = {
+    BACKGROUND = { 0.04, 0.05, 0.08 },
+    BLACK = { 0, 0, 0 },
+
+    -- text
+    TITLE = { 1, 0.9, 0.5 },
+    HEADING = { 1, 0.9, 0.6 },
+    SUBTITLE = { 0.7, 0.75, 0.9 },
+    TEXT = { 1, 1, 1 },
+    TEXT_SOFT = { 0.9, 0.9, 0.95 },
+    TEXT_LIGHT = { 0.85, 0.9, 1 },
+    TEXT_BLURB = { 0.8, 0.85, 0.95 },
+    TEXT_DIM = { 0.75, 0.8, 0.95 },
+    TEXT_MUTED = { 0.6, 0.65, 0.8 },
+    TEXT_FAINT = { 0.5, 0.55, 0.65 },
+    ERROR = { 1, 0.6, 0.5 },
+    WARNING = { 1, 0.55, 0.4 },
+    NOTICE = { 1, 0.5, 0.45 },
+
+    -- panels, rows and inputs
+    PANEL_FILL = { 0.07, 0.08, 0.11 },
+    PANEL_BORDER = { 0.35, 0.38, 0.48 },
+    ROW = { 0.12, 0.19, 0.28 },
+    ROW_HOVER = { 0.17, 0.19, 0.28 },
+    ROW_SELECTED = { 0.22, 0.38, 0.62 },
+    LIST_ROW = { 0.18, 0.22, 0.34 },
+    LIST_ROW_HOVER = { 0.28, 0.36, 0.6 },
+    INPUT_FILL = { 0.10, 0.11, 0.16 },
+    INPUT_BORDER = { 0.5, 0.55, 0.7 },
+    INPUT_BORDER_FOCUS = { 0.5, 0.65, 1 },
+    INPUT_BORDER_IDLE = { 0.3, 0.35, 0.5 },
+
+    BUTTON = {
+        FILL = { 0.20, 0.27, 0.46 },
+        HOVER = { 0.30, 0.42, 0.70 },
+        DISABLED = { 0.18, 0.19, 0.22 },
+        BORDER = { 0.7, 0.8, 1 },
+        BORDER_DISABLED = { 0.3, 0.3, 0.35 },
+        TEXT = { 1, 1, 1 },
+        TEXT_DISABLED = { 0.5, 0.5, 0.5 },
+    },
+
+    -- outlines drawn around cards, zones and piles
+    HIGHLIGHT = {
+        SELECTABLE = { 1, 0.85, 0.2 },
+        SELECTED = { 0.2, 1, 0.4 },
+        TARGET = { 1, 0.3, 0.3 },
+    },
+
+    -- duel screen
+    DUEL_FIELD = { 0.09, 0.11, 0.16 },
+    ZONE_FILL = { 0.16, 0.19, 0.27, 0.9 },
+    ZONE_BORDER = { 0.30, 0.35, 0.48 },
+    ZONE_LABEL = { 0.45, 0.5, 0.62 },
+    LP_VALUE = { 1, 0.95, 0.6 },
+    CHAIN_HEADING = { 1, 0.7, 0.4 },
+    INFO_NAME = { 1, 0.95, 0.7 },
+    INFO_DESC = { 0.92, 0.92, 0.96 },
+    LOG_TEXT = { 0.86, 0.88, 0.94, 0.95 },
+    PROMPT_TITLE = { 1, 0.92, 0.6 },
+    RESULT_TITLE = { 1, 0.9, 0.4 },
+    DISCONNECT = { 1, 0.7, 0.6 },
+    CURTAIN_FILL = { 0.03, 0.03, 0.06 },
+
+    -- frames of cards that have no picture, by card type
+    CARD_TYPE = {
+        SPELL = { 0.10, 0.55, 0.50 }, TRAP = { 0.62, 0.20, 0.52 }, LINK = { 0.10, 0.30, 0.55 },
+        XYZ = { 0.15, 0.15, 0.18 }, SYNCHRO = { 0.85, 0.85, 0.85 }, FUSION = { 0.50, 0.28, 0.62 },
+        RITUAL = { 0.25, 0.40, 0.75 }, EFFECT = { 0.75, 0.42, 0.15 }, NORMAL = { 0.80, 0.70, 0.30 },
+    },
+
+    -- deck editor (sampled from deckedit.png)
+    DECKEDIT = {
+        BACKGROUND = rgb(44, 38, 101),
+        PANEL = rgb(22, 19, 50),
+        ACCENT = rgb(152, 143, 235),
+        REMOVE = rgb(122, 40, 73),
+        REMOVE_TEXT = rgb(150, 147, 178),
+        ADD = rgb(30, 149, 72),
+        TEXT = { 1, 1, 1 },
+        PLACEHOLDER = rgb(79, 75, 122),
+        COUNT_TEXT = rgb(172, 170, 189),
+        MUTED_TEXT = rgb(172, 170, 189),
+        STATUS_TEXT = { 0.85, 0.9, 1 },
+        OVER_LIMIT = { 1, 0.5, 0.45 },
+        TITLE_TEXT = rgb(202, 201, 217),
+        TITLE_OUTLINE = { 0, 0, 0 },
+        SELECTED_FRAME = rgb(150, 147, 50),
+        SCROLLBAR = rgb(209, 208, 214),
+    },
+}
+
+----------------------------------------------------------------------------------------------
+-- Widgets shared by all screens (src/ui/gfx.lua)
+----------------------------------------------------------------------------------------------
+
+K.UI = {
+    PANEL = { ALPHA = 0.92, RADIUS = 6 },
+    BUTTON = { RADIUS = 5, TEXT_PAD = 4 },
+    OUTLINE = { WIDTH = 4, WIDTH_SELECTED = 6, WIDTH_MEDIUM = 3, WIDTH_THIN = 2, MARGIN = 3, RADIUS = 6 },
+    BADGE = { FONT = K.FONT.SM, PAD_X = 6, HEIGHT = 23, RADIUS = 4, ALPHA = 0.85, TEXT_Y = 2 },
+    CARET_ON = 0.5, -- the text caret is shown for this part of every second
+}
+
+-- How a card is drawn (src/ui/gfx.lua)
+K.CARD = {
+    FILTER = "linear",
+    CORNER = 3,
+    SHADOW_ALPHA = 0.35, SHADOW_RADIUS = 4,
+    DIM_AMOUNT = 0.45,
+    FLIP_HALF = 0.5, -- the card is edge-on at half a flip and shows its other side after it
+    LEVEL_MASK = 0xFF, -- the low byte of a card's level field is the level / rank / link rating
+    BACK = { -- card back used when there is no sleeve picture
+        FILL = { 0.35, 0.20, 0.10 }, BORDER = { 0.60, 0.40, 0.18 }, INSET = 3,
+        OVAL_FILL = { 0.20, 0.10, 0.35 }, OVAL_LINE = { 0.75, 0.55, 0.25 }, OVAL_W = 0.28, OVAL_H = 0.22,
+    },
+    FRAME = { -- text frame used when there is no card picture
+        INSET = 3, HEADER_ALPHA = 0.35, HEADER_HEIGHT = 0.34, HEADER_RADIUS = 2,
+        MIN_FONT = 10, MAX_FONT = 24, FONT_DIVISOR = 6.5, NAME_PAD_X = 4, NAME_PAD_Y = 5, BORDER_ALPHA = 0.9,
+    },
+}
+
+----------------------------------------------------------------------------------------------
+-- Animation (src/ui/anim.lua, src/ui/sprite.lua)
+----------------------------------------------------------------------------------------------
+
+K.ANIM = {
+    DEFAULT_TIME = 0.3,
+    DEFAULT_EASE = "cubicOut",
+    FLIP_EASE = "quadInOut",
+    BACK_OVERSHOOT = 1.70158,
+    MIN_DURATION = 1e-6,
+}
+
+----------------------------------------------------------------------------------------------
+-- Duel board (src/ui/board.lua)
+----------------------------------------------------------------------------------------------
+
+-- Zone numbering of the core
+K.ZONE = {
+    MAIN_ZONES = 5,       -- monster zones / spell & trap zones 0..4
+    EMZ_FIRST = 5,        -- extra monster zones are monster-zone sequences 5 and 6
+    EMZ_LAST = 6,
+    FIELD_SEQUENCE = 5,   -- the Field Spell zone is spell/trap sequence 5
+    PENDULUM_LEFT = 6,    -- sequences 6 and 7 are the Pendulum zones
+    SEQUENCE_MAX = 7,
+}
+
+-- Multipliers that turn (controller, location, sequence) into one number
+K.KEY = { CONTROLLER = 10000000, LOCATION = 10000, PILE_CONTROLLER = 100 }
+
+K.BOARD = {
+    -- field cards, in virtual pixels
+    CARD_W = 96, CARD_H = 138,
+    PITCH = 117,  -- distance between columns
+    LEFT = 225,   -- x of column 0
+    COLUMNS = 8,
+    HAND_W = 96, HAND_H = 138, OPP_HAND_W = 66, OPP_HAND_H = 96,
+    HAND_GAP = 12, OPP_HAND_GAP = 9, HAND_SPAN = 960, HAND_LIFT = 12,
+    ROW = { oppHand = 6, oppST = 111, oppM = 258, emz = 405, myM = 552, mySTrow = 699, myHand = 852 },
+    COL = { EXTRA = 0, FIRST_ZONE = 1, GRAVE = 6, BANISHED = 7, DECK = 6, FIELD = 0 },
+    EMZ_FIRST_COL = 2, EMZ_COL_STEP = 2,
+
+    -- rotation: defense position is a quarter turn, the opponent's cards are turned around
+    DEFENSE_ROTATION = -math.pi / 2,
+    OPPONENT_ROTATION = math.pi,
+    FLAT_EPSILON = 0.05,      -- how close to 0 / 180 degrees a card must be for its ATK/DEF to be drawn
+    QUARTER_TURN_SIN = 0.5,   -- |sin(rotation)| above this means width and height are swapped
+
+    -- timings (seconds) and animation tuning
+    MOVE_TIME = 0.3, FLIP_TIME = 0.25, NUDGE_TIME = 0.12, PILE_FADE_TIME = 0.08,
+    FAR_DISTANCE = 30,        -- a move longer than this uses MOVE_TIME, a shorter one NUDGE_TIME
+    SPAWN_SCALE = 0.7, RETIRE_SCALE = 0.8,
+    LIFT_SELECTABLE = 8, LIFT_DEFAULT = 3, -- shadow height
+    SETTLED_ALPHA = 0.95,     -- overlays are only drawn on cards at least this opaque
+    OTHER_LOCATION_PENALTY = 1000, -- when matching old sprites to cards, moving to another location costs this
+
+    STATS = { FONT = K.FONT.XS, PAD_X = 9, HEIGHT = 20, OFFSET_Y = 21, RADIUS = 4, ALPHA = 0.75, TEXT_X = 4, TEXT_Y = 2 },
+    BADGE = { X = 3, Y = 3, STEP = 39, OVERLAY = { 0.1, 0.1, 0.3 }, COUNTER = { 0.4, 0.1, 0.1 } },
+    SET_LABEL = { FONT = K.FONT.XS, ALPHA = 0.9, X = 5, OFFSET_Y = 20 },
+    ZONE_FRAME = { RADIUS = 6, LABEL_FONT = K.FONT.XS, LABEL_OFFSET = 9, SELECTABLE_TINT = 0.18, SELECTED_TINT = 0.25 },
+    PILE_BADGE = 3,
+}
+
+----------------------------------------------------------------------------------------------
+-- Duel screen (src/scenes/duel.lua)
+----------------------------------------------------------------------------------------------
+
+K.DUEL = {
+    PANEL_X = 1410, -- left edge of the info / log column
+    FIELD_BG = { X = 210, Y = 0, W = 960, H = 990, RADIUS = 15 },
+    LP = { X = 21, TOP_Y = 138, BOTTOM_Y = 717, NAME_FONT = K.FONT.LG, VALUE_FONT = K.FONT.LP, VALUE_DY = 27 },
+    TURN = { X = 15, W = 195, Y = 393, LINE = 27, FONT = K.FONT.LG },
+    CHAIN = { X = 1173, Y = 405, W = 225, LINE = 24, FONT = K.FONT.MD },
+    CHAIN_BUTTON = { X = 15, Y = 501, W = 180, H = 45, FONT = K.FONT.LG },
+    INFO = {
+        Y = 12, W = 498, H = 642, ALPHA = 0.95, PAD = 15,
+        PLACEHOLDER_FONT = K.FONT.LG, PLACEHOLDER_Y = 300,
+        CARD_DX = 135, CARD_CY = 195, CARD_W = 225, CARD_H = 322,
+        TEXT_DX = 267, TEXT_W = 222, NAME_Y = 33, NAME_FONT = K.FONT.XXL,
+        BODY_FONT = K.FONT.MD, STATS_Y = 93,
+        DESC_DX = 18, DESC_Y = 378, DESC_W = 462,
+    },
+    LOG = { Y = 666, H = 318, ALPHA = 0.95, FONT = K.FONT.MD, PAD_BOTTOM = 12, PAD_X = 15, TEXT_W = 468, MIN_Y = 675 },
+    BAR = {
+        Y = 996, H = 84, GAP_TO_PANEL = 9, MARGIN = 21,
+        TITLE_FONT = K.FONT.XL, TITLE_Y = 1020, TITLE_W = 720,
+        NOTICE_FONT = K.FONT.MD, NOTICE_Y = 999,
+        BUTTON_W = 189, BUTTON_H = 51, BUTTON_Y = 1014, BUTTON_GAP = 12, BUTTON_FONT = K.FONT.LG,
+    },
+    RESULT = {
+        OVERLAY_ALPHA = 0.7, FONT = K.FONT.HUGE, TITLE_Y = 420,
+        DETAIL_FONT = K.FONT.H3, DETAIL_Y = 510,
+        BUTTON_W = 300, BUTTON_H = 66, BUTTON_Y = 555, BUTTON_FONT = K.FONT.H3,
+    },
+    CURTAIN = { TITLE_FONT = K.FONT.HERO, TITLE_Y = 390, HINT_FONT = K.FONT.H3, HINT_Y = 480 },
+}
+
+----------------------------------------------------------------------------------------------
+-- Prompts and the core's request protocol (src/ui/prompt.lua)
+----------------------------------------------------------------------------------------------
+
+-- Idle / battle command categories (low 16 bits of a command response)
+K.CMD = {
+    IDLE = { SUMMON = 0, SPSUMMON = 1, REPOSITION = 2, MSET = 3, SSET = 4, ACTIVATE = 5, TO_BATTLE = 6, TO_END = 7, SHUFFLE = 8 },
+    BATTLE = { ACTIVATE = 0, ATTACK = 1, TO_MAIN2 = 2, TO_END = 3 },
+}
+
+K.RESPONSE = { DECLINE = -1 }                     -- "no" for a chain / optional prompt
+K.SUM = { VALUE_MODULO = 65536 }                  -- the low 16 bits of a sum-material's parameter are its value
+K.PLACE = { OPPONENT_SHIFT = 16, SZONE_SHIFT = 8 } -- bit offsets in the core's zone masks
+K.RPS = { ROCK = 2, PAPER = 3, SCISSORS = 1 }     -- values the core expects for rock-paper-scissors
+K.MASK_32 = 4294967296                            -- 2^32: race masks are 64-bit, only the low 32 bits are shown
+
+K.PROMPT = {
+    MENU = { W = 330, ROW_H = 45, ROW_GAP = 6, PAD = 9, SCREEN_MARGIN = 15, ALPHA = 0.96, FONT = K.FONT.LG },
+}
+
+----------------------------------------------------------------------------------------------
+-- Modal dialogs (src/ui/modals.lua)
+----------------------------------------------------------------------------------------------
+
+K.MODAL = {
+    DIM_ALPHA = 0.62, -- how much the screen behind a modal is darkened
+    ALPHA = 0.97,     -- panel opacity
+    CHOICE = {
+        WIDTH = 660, PAD = 30, PAD_TOP = 27, PAD_BOTTOM = 27, EXTRA_HEIGHT = 42, GAP = 21,
+        TITLE_FONT = K.FONT.H2, TEXT_FONT = K.FONT.LG, BUTTON_FONT = K.FONT.XL,
+        BUTTON_INSET = 45, BUTTON_H = 54, BUTTON_PITCH = 66,
+    },
+    CARD_LIST = {
+        ITEM_W = 132, ITEM_H = 189, GAP = 18, CAPTION_H = 69,
+        SCREEN_MARGIN = 120, MAX_W = 1350, SIDE_PAD = 60, RESERVED_H = 225, HEADER_H = 105, FOOTER_H = 105,
+        PAD = 30, TITLE_FONT = K.FONT.H2, TITLE_Y = 18, SUBTITLE_FONT = K.FONT.LG, SUBTITLE_Y = 60, GRID_Y = 99,
+        CLIP_LEFT = 6, CLIP_TOP = 9, CLIP_RIGHT = 54,
+        BADGE_OFFSET = 3, CAPTION_FONT = K.FONT.SM, CAPTION_BLEED = 6, CAPTION_GAP = 5,
+        BUTTON_W = 195, BUTTON_H = 51, BUTTON_GAP = 18, BUTTON_FONT = K.FONT.LG, BUTTON_FROM_BOTTOM = 75,
+        SCROLL_STEP = 60,
+    },
+    MASK = {
+        COLUMNS = 3, BUTTON_W = 225, BUTTON_H = 48, GAP = 12, PAD = 24, HEADER_H = 150, FOOTER_H = 84,
+        TITLE_FONT = K.FONT.H2, TITLE_Y = 21, HINT_FONT = K.FONT.LG, HINT_Y = 66, GRID_Y = 114, BUTTON_FONT = K.FONT.LG,
+        CONFIRM_W = 210, CONFIRM_H = 51, CONFIRM_FROM_BOTTOM = 69, CONFIRM_FONT = K.FONT.XL,
+    },
+    ANNOUNCE = {
+        WIDTH = 780, HEADER_H = 150, FOOTER_H = 36, MAX_RESULTS = 12, ROW_PITCH = 45, ROW_H = 42,
+        MIN_QUERY = 2, SEARCH_LIMIT = 300, RADIUS = 6, PAD = 30,
+        TITLE_FONT = K.FONT.H2, TITLE_PAD = 24, TITLE_Y = 18,
+        INPUT_Y = 69, INPUT_H = 45, INPUT_FONT = K.FONT.XL, INPUT_TEXT_X = 12, INPUT_TEXT_Y = 9,
+        ROWS_Y = 129, ROW_FONT = K.FONT.LG, ROW_TEXT_X = 12, ROW_TEXT_Y = 7,
+    },
+}
+
+----------------------------------------------------------------------------------------------
+-- Menu, lobby, network defaults and deck selection
+----------------------------------------------------------------------------------------------
+
+K.MENU = {
+    TITLE_FONT = K.FONT.TITLE, TITLE_Y = 180, SUBTITLE_FONT = K.FONT.XXL, SUBTITLE_Y = 288,
+    BUTTON_W = 480, BUTTON_H = 81, BUTTON_Y = 405, BUTTON_PITCH = 105, BUTTON_FONT = K.FONT.H2,
+}
+
+K.LOBBY = {
+    TITLE_FONT = K.FONT.HERO, TITLE_Y = 225, TEXT_MARGIN = 300,
+    STATUS_FONT = K.FONT.H3, STATUS_Y = 390,
+    ADDRESS_FONT = K.FONT.XL, ADDRESS_Y = 480,
+    OTHER_ADDRESSES_FONT = K.FONT.MD, OTHER_ADDRESSES_Y = 519,
+    DOTS_PER_SECOND = 2, DOTS_MAX = 4, DOTS_Y = 540,
+    BUTTON_W = 300, BUTTON_H = 72, BUTTON_Y = 660, BUTTON_FONT = K.FONT.H3,
+}
+
+K.NET = {
+    CONFIG_FILE = "network.cfg",
+    DEFAULT_ADDRESS = "127.0.0.1",
+    HOST_PORT = 9955, -- port used when hosting and the port field is left empty
+    JOIN_PORT = 7911, -- port used when joining and the port field is left empty
+    ADDRESS_FILTER = "[%w%.%-:]", -- characters accepted in the host address field
+    PORT_MAX_DIGITS = 5,
+    FIELD_MAX_LENGTH = 64,
+}
+
+K.DECKSELECT = {
+    ROW_H = 60, PANEL_Y = 195, PANEL_ALPHA = 0.9,
+    HEADING_FONT = K.FONT.H2, HEADING_X = 24, HEADING_Y = 210,
+    TITLE_FONT = K.FONT.HERO, TITLE_Y = 54, SUBTITLE_FONT = K.FONT.XL, SUBTITLE_Y = 126,
+    EMPTY_FONT = K.FONT.XXL, EMPTY_Y = 450,
+    LEFT_X = 240, RIGHT_X = 1020,
+    LIST = {
+        W = 660, H = 690, ROW_X = 18, ROW_Y = 264, ROW_W = 624, ROW_GAP = 6, BOTTOM = 870, ROW_RADIUS = 8,
+        NAME_FONT = K.FONT.XL, TEXT_X = 15, NAME_Y = 12, INFO_FONT = K.FONT.MD, INFO_Y = 15, MISSING_X = 260,
+    },
+    FIELDS = {
+        PANEL_W = 660, PANEL_H = 360, PAD = 24, Y = 300, PITCH = 96, W = 612, H = 51,
+        LABEL_FONT = K.FONT.LG, LABEL_OFFSET = 30, RADIUS = 6,
+        VALUE_FONT = K.FONT.XXL, TEXT_X = 12, TEXT_Y = 10, NOTE_FONT = K.FONT.MD, NOTE_GAP = 12,
+    },
+    START_W = 330, START_H = 72, START_Y = 930, START_FONT = K.FONT.H2,
+    BACK = { X = 45, Y = 990, W = 150, H = 54, FONT = K.FONT.XL },
+    PROBLEM_FONT = K.FONT.LG, PROBLEM_Y = 1015,
+}
+
+----------------------------------------------------------------------------------------------
+-- Deck editor (src/scenes/deckedit.lua). Positions follow deckedit.png (1920x1080).
+----------------------------------------------------------------------------------------------
+
+K.DECKEDIT = {
+    NEW_DECK_NAME = "New Deck",
+    SEARCH_LIMIT = 500,
+    NAME_MAX_LENGTH = 40,
+    STATUS_SECONDS = 5,
+    DOUBLE_CLICK_SECONDS = 0.35,
+
+    TITLE_FONT = 34, TITLE_OUTLINE = 2, -- panel titles ("Database", "Main Deck", ...)
+    FIELD_PAD = 14,                     -- text padding inside the search box and the deck name box
+    BUTTON_RADIUS = 14, BUTTON_DISABLED_ALPHA = 0.5, BUTTON_HOVER_TINT = 0.12,
+    NAME_RADIUS = 10, NAME_BORDER = 3,
+
+    PREVIEW = {
+        X = 0, Y = 0, W = 526, H = 1080, RADIUS = 50, PAD = 15,
+        HINT_FONT = K.FONT.LG, HINT_Y = 500,
+        NAME_FONTS = { 32, 28, 24, 20, 16 }, NAME_Y = 10, NAME_H = 44, -- the first size that fits is used
+        IMAGE_X = 51, IMAGE_Y = 59, IMAGE_W = 437, IMAGE_H = 633,
+        DESC_Y = 705, DESC_FONTS = { 20, 18, 16, 14 }, DESC_BOTTOM_MARGIN = 10,
+    },
+
+    DB = {
+        PANEL_X = 535, PANEL_Y = 32, PANEL_W = 695, PANEL_H = 687, BORDER = 10, RADIUS = 20,
+        VIEW_X = 545, VIEW_Y = 42, VIEW_W = 675, VIEW_H = 664, -- the area the grid scrolls in
+        GRID_X = 551, GRID_Y = 45, COLUMNS = 6, CARD_W = 105, CARD_H = 153, PITCH_X = 112.4, PITCH_Y = 157,
+        FRAME_MARGIN = 2, FRAME_WIDTH = 3,
+        SCROLL_STEP = 80,
+        SCROLLBAR_X = 1213, SCROLLBAR_W = 15, SCROLLBAR_INSET = 22, SCROLLBAR_MIN_THUMB = 40,
+        SCROLLBAR_RADIUS = 7, SCROLLBAR_GRAB = 6,
+        TITLE_X = 553, TITLE_Y = 18,
+        COUNT_FONT = K.FONT.XL, COUNT_RIGHT = 1226, COUNT_W = 200, COUNT_Y = 4,
+    },
+
+    SEARCH = {
+        RECT = { x = 540, y = 727, w = 685, h = 66 }, RADIUS = 12, BORDER = 3, FONT = K.FONT.LP,
+        LABEL_FONT = K.FONT.LG, LABEL_X = 540, LABEL_Y = 797,
+        -- the box sits right after the label; clicking the label or the box toggles it
+        CHECKBOX = { y = 796, w = 22, h = 22, radius = 3, border = 2, gap = 2, label_gap = 10 },
+        CHECK_HIT_Y = 794, CHECK_HIT_H = 28,
+    },
+
+    BUTTONS = {
+        REMOVE = { x = 966, y = 858, w = 133, h = 79 },
+        ADD = { x = 1120, y = 858, w = 134, h = 79 },
+        SAVE = { x = 965, y = 964, w = 290, h = 87 },
+        NAME = { x = 1272, y = 964, w = 612, h = 87 },
+        BACK = { x = 1818, y = 2, w = 96, h = 22, FONT = K.FONT.SM },
+        SMALL_FONT = 26, BIG_FONT = K.FONT.HERO,
+    },
+
+    INFO = {
+        X = 534, Y = 928, W = 420, FONT = K.FONT.MD,
+        STATUS_X = 540, STATUS_Y = 832, STATUS_W = 420, STATUS_FONT = K.FONT.LG,
+    },
+
+    -- Main / Extra / Side Deck panels on the right
+    DECK_COLUMNS = 10,
+    CENTER_PARTIAL_ROWS = true, -- centre a last row that is not full, as in the mockup
+    SECTIONS = {
+        { id = "main", label = "Main Deck", max = 60, y = 29, h = 535, rows = 6 },
+        { id = "extra", label = "Extra Deck", max = 15, y = 555, h = 194, rows = 2 },
+        { id = "side", label = "Side Deck", max = 15, y = 739, h = 195, rows = 2 },
+    },
+    RIGHT = {
+        X = 1268, W = 620, RADIUS = 20, BORDER = 10,
+        CARDS_X = 1284, CARDS_DY = 16, CARD_W = 56, CARD_H = 82, PITCH_X = 59.3, PITCH_Y = 84,
+        FRAME_MARGIN = 1, FRAME_WIDTH = 2,
+        TITLE_X = 1284, TITLE_DY = -12, COUNT_FONT = K.FONT.XL, COUNT_DY = -5, COUNT_RIGHT = 16,
+        SCROLL_INSET = 6, SCROLL_MIN = 20, SCROLL_W = 6, SCROLL_RIGHT = 3,
+    },
+
+    -- deck list shown before a deck is opened
+    SELECT = {
+        TITLE_FONT = K.FONT.HERO, TITLE_Y = 54, SUBTITLE_FONT = K.FONT.XL, SUBTITLE_Y = 126,
+        PANEL = { X = 240, Y = 195, W = 1440, H = 700, ALPHA = 0.9 },
+        EMPTY_FONT = K.FONT.XXL, EMPTY_X = 280, EMPTY_Y = 450, EMPTY_W = 1360,
+        ROW_X = 270, ROW_Y = 225, ROW_PITCH = 68, ROW_W = 1380, ROW_H = 60, ROW_BOTTOM = 865, ROW_RADIUS = 7,
+        NAME_FONT = K.FONT.XL, TEXT_X = 18, NAME_Y = 15, INFO_FONT = K.FONT.MD, INFO_Y = 17,
+        COUNTS_X = 650, COUNTS_W = 500, MISSING_X = 950, MISSING_W = 400,
+        CREATE = { X = 270, Y = 920, W = 260, H = 64, FONT = K.FONT.XXL },
+        BACK = { X = 45, Y = 990, W = 150, H = 54, FONT = K.FONT.XL },
+    },
+}
+
+----------------------------------------------------------------------------------------------
+-- Developer tools (main.lua)
+----------------------------------------------------------------------------------------------
+
+K.DEV = {
+    SCREENSHOT_FILE = "shot.png",
+    SCREENSHOT_CAPTURE_FRAME = 3, -- frame on which the screenshot is taken
+    SCREENSHOT_QUIT_FRAME = 8,    -- frame on which the game quits afterwards
+    SMOKE_STEPS = 300, NETTEST_STEPS = 600, NETSHOT_STEPS = 60, UISIM_STEPS = 500,
+}
+
+return K

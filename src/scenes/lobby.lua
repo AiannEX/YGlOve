@@ -1,6 +1,7 @@
 -- Waiting room for network duels: hosting (waiting for a player) or joining (connecting).
 local Lobby = require("src.net.lobby")
 local gfx = require("src.ui.gfx")
+local K = require("src.engine.luaconstants")
 
 local Scene = {}
 Scene.__index = Scene
@@ -50,36 +51,39 @@ function Scene:update()
 end
 
 function Scene:draw()
+    local S = K.LOBBY
     local lobby = self.lobby
+    local textX, textW = S.TEXT_MARGIN, gfx.W - S.TEXT_MARGIN * 2
     gfx.beginFrame()
-    love.graphics.clear(0.04, 0.05, 0.08)
-    love.graphics.setFont(gfx.font(51))
-    love.graphics.setColor(1, 0.9, 0.5)
-    love.graphics.printf(self.mode == "host" and "Hosting" or "Joining", 0, 225, gfx.W, "center")
+    gfx.clear()
+    love.graphics.setFont(gfx.font(S.TITLE_FONT))
+    gfx.color(K.COLOR.TITLE)
+    love.graphics.printf(self.mode == "host" and "Hosting" or "Joining", 0, S.TITLE_Y, gfx.W, "center")
 
-    love.graphics.setFont(gfx.font(27))
+    love.graphics.setFont(gfx.font(S.STATUS_FONT))
     if lobby and lobby.failed then
-        love.graphics.setColor(1, 0.6, 0.5)
-        love.graphics.printf(lobby.failed, 300, 390, gfx.W - 600, "center")
+        gfx.color(K.COLOR.ERROR)
+        love.graphics.printf(lobby.failed, textX, S.STATUS_Y, textW, "center")
     elseif lobby then
-        love.graphics.setColor(0.85, 0.9, 1)
-        love.graphics.printf(lobby.status or "", 300, 390, gfx.W - 600, "center")
+        gfx.color(K.COLOR.TEXT_LIGHT)
+        love.graphics.printf(lobby.status or "", textX, S.STATUS_Y, textW, "center")
         if self.mode == "host" and lobby.address then
-            love.graphics.setFont(gfx.font(22))
-            love.graphics.setColor(0.7, 0.8, 0.95)
-            love.graphics.printf(("Your address: %s   Port: %d"):format(lobby.address, self.port), 300, 480, gfx.W - 600, "center")
+            love.graphics.setFont(gfx.font(S.ADDRESS_FONT))
+            gfx.color(K.COLOR.TEXT_DIM)
+            love.graphics.printf(("Your address: %s   Port: %d"):format(lobby.address, self.port), textX, S.ADDRESS_Y, textW, "center")
             if #lobby.addresses > 1 then
-                love.graphics.setFont(gfx.font(18))
-                love.graphics.setColor(0.55, 0.6, 0.75)
+                love.graphics.setFont(gfx.font(S.OTHER_ADDRESSES_FONT))
+                gfx.color(K.COLOR.TEXT_MUTED)
                 love.graphics.printf("Other adapters (VPN, virtual machines): " .. table.concat(lobby.addresses, ", ", 2),
-                    300, 519, gfx.W - 600, "center")
+                    textX, S.OTHER_ADDRESSES_Y, textW, "center")
             end
         end
-        local dots = string.rep(".", math.floor(love.timer.getTime() * 2) % 4)
-        love.graphics.setColor(0.5, 0.55, 0.7)
-        love.graphics.printf(dots, 0, 540, gfx.W, "center")
+        local dots = string.rep(".", math.floor(love.timer.getTime() * S.DOTS_PER_SECOND) % S.DOTS_MAX)
+        gfx.color(K.COLOR.TEXT_FAINT)
+        love.graphics.printf(dots, 0, S.DOTS_Y, gfx.W, "center")
     end
-    self.backRect = gfx.button(lobby and lobby.failed and "Back" or "Cancel", gfx.W / 2 - 150, 660, 300, 72, true, self.mx, self.my, 27)
+    self.backRect = gfx.button(lobby and lobby.failed and "Back" or "Cancel", gfx.W / 2 - S.BUTTON_W / 2, S.BUTTON_Y,
+        S.BUTTON_W, S.BUTTON_H, true, self.mx, self.my, S.BUTTON_FONT)
     gfx.endFrame()
 end
 

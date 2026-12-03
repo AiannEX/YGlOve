@@ -10,16 +10,23 @@ local db = require("src.engine.db")
 local text = require("src.engine.text")
 local sum = require("src.engine.sum")
 local gfx = require("src.ui.gfx")
+local K = require("src.engine.luaconstants")
 local Modals = require("src.ui.modals")
 local Autopilot = require("src.game.autopilot")
 
 local L = C.LOCATION
+local CMD = K.CMD
 
 local Prompt = {}
 Prompt.__index = Prompt
 
 local function keyOf(c)
-    return c.controller * 10000000 + c.location * 10000 + c.sequence
+    return c.controller * K.KEY.CONTROLLER + c.location * K.KEY.LOCATION + c.sequence
+end
+
+-- Key of a pile (controller + location), for the piles that hold a card the player can act with.
+local function pileKey(controller, location)
+    return controller * K.KEY.PILE_CONTROLLER + location
 end
 
 local function nameOf(code)
@@ -56,7 +63,7 @@ local function actionPrompt(self, requestKinds)
             local list = self.actions[key] or {}
             self.actions[key] = list
             if not isOnBoard(item) then
-                self.pileActions[item.controller * 100 + item.location] = true
+                self.pileActions[pileKey(item.controller, item.location)] = true
             end
             local text_ = type(label) == "function" and label(item) or label
             list[#list + 1] = { label = text_, response = P.command(category, i - 1) }
@@ -79,18 +86,18 @@ local handlers = {}
 function handlers.idle(self, q)
     self.title = ("Player %d: choose an action"):format(q.player + 1)
     actionPrompt(self, function(add)
-        add(q.summon, 0, "Normal Summon")
-        add(q.spsummon, 1, "Special Summon")
-        add(q.reposition, 2, "Change Position")
-        add(q.mset, 3, "Set")
-        add(q.sset, 4, "Set")
-        add(q.activate, 5, activateLabel)
+        add(q.summon, CMD.IDLE.SUMMON, "Normal Summon")
+        add(q.spsummon, CMD.IDLE.SPSUMMON, "Special Summon")
+        add(q.reposition, CMD.IDLE.REPOSITION, "Change Position")
+        add(q.mset, CMD.IDLE.MSET, "Set")
+        add(q.sset, CMD.IDLE.SSET, "Set")
+        add(q.activate, CMD.IDLE.ACTIVATE, activateLabel)
     end)
     local respond = self.env.respond
     self.buttons = {
-        { label = "Battle Phase", enabled = q.toBattle, action = function() respond(P.command(6)) end },
-        { label = "End Turn", enabled = q.toEnd, action = function() respond(P.command(7)) end },
-        { label = "Shuffle Hand", enabled = q.canShuffle, action = function() respond(P.command(8)) end },
+        { label = "Battle Phase", enabled = q.toBattle, action = function() respond(P.command(CMD.IDLE.TO_BATTLE)) end },
+        { label = "End Turn", enabled = q.toEnd, action = function() respond(P.command(CMD.IDLE.TO_END)) end },
+        { label = "Shuffle Hand", enabled = q.canShuffle, action = function() respond(P.command(CMD.IDLE.SHUFFLE)) end },
     }
 end
 
@@ -99,15 +106,15 @@ function handlers.battle(self, q)
     local snap = self.env.snapshot
     local opponentHasMonsters = #snap:cardsIn(1 - q.player, "mzone") > 0
     actionPrompt(self, function(add)
-        add(q.attack, 1, function(item)
+        add(q.attack, CMD.BATTLE.ATTACK, function(item)
             return (item.direct and not opponentHasMonsters) and "Direct Attack" or "Attack"
         end)
-        add(q.activate, 0, activateLabel)
+        add(q.activate, CMD.BATTLE.ACTIVATE, activateLabel)
     end)
     local respond = self.env.respond
     self.buttons = {
-        { label = "Main Phase 2", enabled = q.toMain2, action = function() respond(P.command(2)) end },
-        { label = "End Turn", enabled = q.toEnd, action = function() respond(P.command(3)) end },
+        { label = "Main Phase 2", enabled = q.toMain2, action = function() respond(P.command(CMD.BATTLE.TO_MAIN2)) end },
+        { label = "End Turn", enabled = q.toEnd, action = function() respond(P.command(CMD.BATTLE.TO_END)) end },
     }
 end
 
@@ -148,8 +155,10 @@ end
 function handlers.position(self, q)
     local respond = self.env.respond
     local options = {}
+    local POS = C.POSITION
     local names = {
-        { 1, "Face-up Attack" }, { 4, "Face-up Defense" }, { 2, "Face-down Attack" }, { 8, "Face-down Defense" },
+        { POS.FACEUP_ATTACK, "Face-up Attack" }, { POS.FACEUP_DEFENSE, "Face-up Defense" },
+        { POS.FACEDOWN_ATTACK, "Face-down Attack" }, { POS.FACEDOWN_DEFENSE, "Face-down Defense" },
     }
     for _, entry in ipairs(names) do
         if bit.band(q.positions, entry[1]) ~= 0 then
@@ -177,12 +186,12 @@ function handlers.chain(self, q)
         items = items,
         onItem = function(i) respond(P.integer(i - 1)) end,
         buttons = {
-            { label = "Don't Chain", enabled = not q.forced, action = function() respond(P.integer(-1)) end },
+            { label = "Don't Chain", enabled = not q.forced, action = function() respond(P.integer(K.RESPONSE.DECLINE)) end },
             {
                 label = "Chain Off", enabled = not q.forced,
                 action = function()
                     if self.env.setChainMode then self.env.setChainMode(false) end
-                    respond(P.integer(-1))
+                    respond(P.integer(K.RESPONSE.DECLINE))
                 end,
             },
         },
@@ -297,7 +306,7 @@ function handlers.sum(self, q)
         title = function(chosen)
             return hintTitle(q, "Select cards") .. (" (total %d / %d)"):format(sum.total(q, chosen), q.acc)
         end,
-        badge = function(c) return tostring(c.param % 65536) end,
+        badge = function(c) return tostring(c.param % K.SUM.VALUE_MODULO) end,
         valid = function(chosen) return sum.isValid(q, chosen) end,
     })
 end
@@ -326,10 +335,12 @@ end
 -- Zone selection -----------------------------------------------------------------------------
 
 local function placeAvailable(q, controller, location, sequence)
-    if location == L.MZONE and sequence > 6 then return false end
-    if location == L.SZONE and sequence > 7 then return false end
+    if location == L.MZONE and sequence > K.ZONE.EMZ_LAST then return false end
+    if location == L.SZONE and sequence > K.ZONE.SEQUENCE_MAX then return false end
     if location ~= L.MZONE and location ~= L.SZONE then return false end
-    local b = (controller == q.player and 0 or 16) + (location == L.SZONE and 8 or 0) + sequence
+    -- the core's zone mask: one byte per controller (own first), monster zones before spell/trap zones
+    local P_ = K.PLACE
+    local b = (controller == q.player and 0 or P_.OPPONENT_SHIFT) + (location == L.SZONE and P_.SZONE_SHIFT or 0) + sequence
     return bit.band(q.flag, bit.lshift(1, b)) == 0
 end
 
@@ -424,7 +435,10 @@ function handlers.rps(self, q)
     local respond = self.env.respond
     self.modal = Modals.choice({
         title = ("Player %d: Rock-Paper-Scissors"):format(q.player + 1),
-        options = { { label = "Rock", value = 2 }, { label = "Paper", value = 3 }, { label = "Scissors", value = 1 } },
+        options = {
+            { label = "Rock", value = K.RPS.ROCK }, { label = "Paper", value = K.RPS.PAPER },
+            { label = "Scissors", value = K.RPS.SCISSORS },
+        },
         onChoose = function(v) respond(P.integer(v)) end,
     })
 end
@@ -460,7 +474,7 @@ function Prompt:zoneState() end
 
 -- Whether any card in this pile (controller, location) has an action the player can take.
 function Prompt:pileState(controller, location)
-    if self.pileActions and self.pileActions[controller * 100 + location] then return "selectable" end
+    if self.pileActions and self.pileActions[pileKey(controller, location)] then return "selectable" end
 end
 
 -- The actions available for a card (list of { label, response }), or nil.
@@ -481,14 +495,16 @@ function Prompt:clickZone() return false end
 function Prompt:drawOverlay(mx, my)
     local menu = self.menu
     if not menu then return end
-    local w, rowH = 330, 45
-    local h = #menu.options * rowH + 18
-    local x = math.min(menu.x, gfx.W - w - 15)
-    local y = math.max(15, math.min(menu.y - h / 2, gfx.H - h - 15))
-    gfx.panel(x, y, w, h, 0.96)
+    local M = K.PROMPT.MENU
+    local w, rowH = M.W, M.ROW_H
+    local h = #menu.options * rowH + M.PAD * 2
+    local x = math.min(menu.x, gfx.W - w - M.SCREEN_MARGIN)
+    local y = math.max(M.SCREEN_MARGIN, math.min(menu.y - h / 2, gfx.H - h - M.SCREEN_MARGIN))
+    gfx.panel(x, y, w, h, M.ALPHA)
     menu.rects = {}
     for i, option in ipairs(menu.options) do
-        local rect = gfx.button(option.label, x + 9, y + 9 + (i - 1) * rowH, w - 18, rowH - 6, true, mx, my, 20)
+        local rect = gfx.button(option.label, x + M.PAD, y + M.PAD + (i - 1) * rowH, w - M.PAD * 2, rowH - M.ROW_GAP,
+            true, mx, my, M.FONT)
         rect.option = option
         menu.rects[i] = rect
     end

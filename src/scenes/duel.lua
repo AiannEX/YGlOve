@@ -8,12 +8,14 @@ local Board = require("src.ui.board")
 local Prompt = require("src.ui.prompt")
 local Modals = require("src.ui.modals")
 local gfx = require("src.ui.gfx")
+local K = require("src.engine.luaconstants")
 
 local DuelScene = {}
 DuelScene.__index = DuelScene
 
 local L = C.LOCATION
-local PANEL_X = 1410
+local D = K.DUEL
+local PANEL_X = D.PANEL_X
 
 -- Whether the player is asked about chaining effects; kept across duels until the program exits.
 local chainEnabled = true
@@ -70,7 +72,7 @@ function DuelScene:refreshPrompt()
     while session.request do
         local request = session.request
         if request.kind == "chain" and not request.forced and not chainEnabled then
-            session:respond(P.integer(-1))
+            session:respond(P.integer(K.RESPONSE.DECLINE))
         else
             local env = {
                 snapshot = session.snapshot,
@@ -97,71 +99,75 @@ function DuelScene:refreshPrompt()
     end
     self.seenVersion = session.version
 end
-----------
+----------------------------------------------------------------------------------------------
 -- Drawing
 ----------------------------------------------------------------------------------------------
 
 local function drawLP(session, snapshot, viewer)
+    local S = D.LP
     local entries = {
-        { player = 1 - viewer, y = 138 },
-        { player = viewer, y = 717 },
+        { player = 1 - viewer, y = S.TOP_Y },
+        { player = viewer, y = S.BOTTOM_Y },
     }
     for _, e in ipairs(entries) do
         local lp = snapshot.players[e.player].lp
-        love.graphics.setFont(gfx.font(20))
-        love.graphics.setColor(0.75, 0.8, 0.95)
+        love.graphics.setFont(gfx.font(S.NAME_FONT))
+        gfx.color(K.COLOR.TEXT_DIM)
         love.graphics.print(("Player %d"):format(e.player + 1) .. (session.turnPlayer == e.player and "  *" or "")
-            .. (session.localPlayer == e.player and "  (you)" or ""), 21, e.y)
-        love.graphics.setFont(gfx.font(45))
-        love.graphics.setColor(1, 0.95, 0.6)
-        love.graphics.print(tostring(math.max(lp, 0)), 21, e.y + 27)
+            .. (session.localPlayer == e.player and "  (you)" or ""), S.X, e.y)
+        love.graphics.setFont(gfx.font(S.VALUE_FONT))
+        gfx.color(K.COLOR.LP_VALUE)
+        love.graphics.print(tostring(math.max(lp, 0)), S.X, e.y + S.VALUE_DY)
     end
 end
 
 local function drawTurnInfo(session)
-    love.graphics.setFont(gfx.font(20))
-    love.graphics.setColor(0.8, 0.85, 0.95)
-    love.graphics.printf(("Turn %d"):format(session.turn), 15, 393, 195, "left")
-    love.graphics.printf(session.phase and text.phaseNames[session.phase] or "", 15, 420, 195, "left")
-    love.graphics.printf(("Player %d's turn"):format(session.turnPlayer + 1), 15, 447, 195, "left")
+    local S = D.TURN
+    love.graphics.setFont(gfx.font(S.FONT))
+    gfx.color(K.COLOR.TEXT_BLURB)
+    love.graphics.printf(("Turn %d"):format(session.turn), S.X, S.Y, S.W, "left")
+    love.graphics.printf(session.phase and text.phaseNames[session.phase] or "", S.X, S.Y + S.LINE, S.W, "left")
+    love.graphics.printf(("Player %d's turn"):format(session.turnPlayer + 1), S.X, S.Y + S.LINE * 2, S.W, "left")
 end
 
 local function drawChain(snapshot)
     if #snapshot.chain == 0 then return end
-    love.graphics.setFont(gfx.font(18))
-    love.graphics.setColor(1, 0.7, 0.4)
-    love.graphics.print("Chain", 1173, 405)
-    love.graphics.setColor(0.9, 0.9, 0.95)
+    local S = D.CHAIN
+    love.graphics.setFont(gfx.font(S.FONT))
+    gfx.color(K.COLOR.CHAIN_HEADING)
+    love.graphics.print("Chain", S.X, S.Y)
+    gfx.color(K.COLOR.TEXT_SOFT)
     for i, link in ipairs(snapshot.chain) do
         local name = link.info and link.info.name or ("#" .. link.code)
-        love.graphics.printf(("%d. %s"):format(i, name), 1173, 405 + i * 24, 225, "left")
+        love.graphics.printf(("%d. %s"):format(i, name), S.X, S.Y + i * S.LINE, S.W, "left")
     end
 end
 
 -- Card info panel (top right). `card` is a live field card when available (current ATK/DEF).
 local function drawInfo(card, code)
-    gfx.panel(PANEL_X, 12, 498, 642, 0.95)
+    local S = D.INFO
+    gfx.panel(PANEL_X, S.Y, S.W, S.H, S.ALPHA)
     if not code then
-        love.graphics.setFont(gfx.font(20))
-        love.graphics.setColor(0.5, 0.55, 0.65)
-        love.graphics.printf("Hover a card to see its details", PANEL_X + 15, 300, 468, "center")
+        love.graphics.setFont(gfx.font(S.PLACEHOLDER_FONT))
+        gfx.color(K.COLOR.TEXT_FAINT)
+        love.graphics.printf("Hover a card to see its details", PANEL_X + S.PAD, S.PLACEHOLDER_Y, S.W - S.PAD * 2, "center")
         return
     end
     local info = db.getCard(code)
-    gfx.drawCardAt(code, PANEL_X + 135, 195, 225, 322)
-    local x = PANEL_X + 267
-    love.graphics.setColor(1, 0.95, 0.7)
-    love.graphics.setFont(gfx.font(25))
-    love.graphics.printf(info and info.name or ("#" .. code), x, 33, 222, "left")
-    love.graphics.setFont(gfx.font(18))
-    love.graphics.setColor(0.85, 0.9, 1)
+    gfx.drawCardAt(code, PANEL_X + S.CARD_DX, S.CARD_CY, S.CARD_W, S.CARD_H)
+    local x = PANEL_X + S.TEXT_DX
+    gfx.color(K.COLOR.INFO_NAME)
+    love.graphics.setFont(gfx.font(S.NAME_FONT))
+    love.graphics.printf(info and info.name or ("#" .. code), x, S.NAME_Y, S.TEXT_W, "left")
+    love.graphics.setFont(gfx.font(S.BODY_FONT))
+    gfx.color(K.COLOR.TEXT_LIGHT)
     local lines = {}
     if info then
         lines[#lines + 1] = text.cardKind(info.type)
         if bit.band(info.type, C.TYPE.MONSTER) ~= 0 then
             lines[#lines + 1] = text.attributes(info.attribute) .. " / " .. text.races(info.race)
             if bit.band(info.type, C.TYPE.LINK) ~= 0 then
-                lines[#lines + 1] = ("LINK-%d"):format(bit.band(info.level, 0xFF))
+                lines[#lines + 1] = ("LINK-%d"):format(bit.band(info.level, K.CARD.LEVEL_MASK))
                 lines[#lines + 1] = ("ATK %d"):format(card and card.attack or info.attack)
             else
                 local lv = info.level
@@ -174,58 +180,60 @@ local function drawInfo(card, code)
             end
         end
     end
-    love.graphics.printf(table.concat(lines, "\n"), x, 93, 222, "left")
-    love.graphics.setColor(0.92, 0.92, 0.96)
-    love.graphics.printf(info and info.desc or "", PANEL_X + 18, 378, 462, "left")
+    love.graphics.printf(table.concat(lines, "\n"), x, S.STATS_Y, S.TEXT_W, "left")
+    gfx.color(K.COLOR.INFO_DESC)
+    love.graphics.printf(info and info.desc or "", PANEL_X + S.DESC_DX, S.DESC_Y, S.DESC_W, "left")
 end
 
 local function drawLog(session)
-    gfx.panel(PANEL_X, 666, 498, 318, 0.95)
-    local f = gfx.font(18)
+    local S = D.LOG
+    gfx.panel(PANEL_X, S.Y, D.INFO.W, S.H, S.ALPHA)
+    local f = gfx.font(S.FONT)
     love.graphics.setFont(f)
-    local y = 666 + 318 - 12
-    local width = 468
+    local y = S.Y + S.H - S.PAD_BOTTOM
     for i = #session.log, 1, -1 do
         local line = session.log[i]
-        local _, wrapped = f:getWrap(line, width)
+        local _, wrapped = f:getWrap(line, S.TEXT_W)
         local h = #wrapped * f:getHeight()
         y = y - h
-        if y < 675 then break end
-        love.graphics.setColor(0.86, 0.88, 0.94, 0.95)
-        love.graphics.printf(line, PANEL_X + 15, y, width, "left")
+        if y < S.MIN_Y then break end
+        gfx.color(K.COLOR.LOG_TEXT)
+        love.graphics.printf(line, PANEL_X + S.PAD_X, y, S.TEXT_W, "left")
     end
 end
 
 function DuelScene:actionBar(mx, my)
     local session, prompt = self.session, self.prompt
-    love.graphics.setColor(0.07, 0.08, 0.11)
-    love.graphics.rectangle("fill", 0, 996, PANEL_X - 9, 84)
+    local S = D.BAR
+    local barW = PANEL_X - S.GAP_TO_PANEL
+    gfx.color(K.COLOR.PANEL_FILL)
+    love.graphics.rectangle("fill", 0, S.Y, barW, S.H)
 
     self.buttonRects = {}
     local title = prompt and prompt:getTitle() or ""
     if self.unsupported then title = "Unsupported request: " .. self.unsupported end
     if not prompt and session.waiting then title = "Waiting for the opponent..." end
-    love.graphics.setFont(gfx.font(22))
-    love.graphics.setColor(1, 0.92, 0.6)
-    love.graphics.printf(title, 21, 1020, 720, "left")
+    love.graphics.setFont(gfx.font(S.TITLE_FONT))
+    gfx.color(K.COLOR.PROMPT_TITLE)
+    love.graphics.printf(title, S.MARGIN, S.TITLE_Y, S.TITLE_W, "left")
 
     if session.notice then
-        love.graphics.setFont(gfx.font(18))
-        love.graphics.setColor(1, 0.5, 0.45)
-        love.graphics.print(session.notice, 21, 999)
+        love.graphics.setFont(gfx.font(S.NOTICE_FONT))
+        gfx.color(K.COLOR.NOTICE)
+        love.graphics.print(session.notice, S.MARGIN, S.NOTICE_Y)
     end
 
     if prompt then
-        local x = PANEL_X - 9 - 21
+        local x = barW - S.MARGIN
         for i = #prompt.buttons, 1, -1 do
             local b = prompt.buttons[i]
             local enabled = b.enabled
             if type(enabled) == "function" then enabled = enabled() end
-            x = x - 189
-            local rect = gfx.button(b.label, x, 1014, 189, 51, enabled and true or false, mx, my, 21)
+            x = x - S.BUTTON_W
+            local rect = gfx.button(b.label, x, S.BUTTON_Y, S.BUTTON_W, S.BUTTON_H, enabled and true or false, mx, my, S.BUTTON_FONT)
             rect.button, rect.enabled = b, enabled
             self.buttonRects[#self.buttonRects + 1] = rect
-            x = x - 12
+            x = x - S.BUTTON_GAP
         end
     end
 end
@@ -237,9 +245,10 @@ function DuelScene:draw()
     local prompt = self.prompt
 
     gfx.beginFrame()
-    love.graphics.clear(0.04, 0.05, 0.08)
-    love.graphics.setColor(0.09, 0.11, 0.16)
-    love.graphics.rectangle("fill", 210, 0, 960, 990, 15, 15)
+    gfx.clear()
+    local F = D.FIELD_BG
+    gfx.color(K.COLOR.DUEL_FIELD)
+    love.graphics.rectangle("fill", F.X, F.Y, F.W, F.H, F.RADIUS, F.RADIUS)
 
     local ctx = {
         cardState = function(card) return prompt and prompt:cardState(card) end,
@@ -250,7 +259,8 @@ function DuelScene:draw()
     drawLP(session, snapshot, self.viewer)
     drawTurnInfo(session)
     drawChain(snapshot)
-    self.chainRect = gfx.button(chainEnabled and "Chain: On" or "Chain: Off", 15, 501, 180, 45, true, mx, my, 20)
+    local CB = D.CHAIN_BUTTON
+    self.chainRect = gfx.button(chainEnabled and "Chain: On" or "Chain: Off", CB.X, CB.Y, CB.W, CB.H, true, mx, my, CB.FONT)
 
     local modal = self:activeModal()
     local hover = (not modal) and self.board:hit(mx, my) or nil
@@ -296,10 +306,11 @@ function DuelScene:revealModal()
 end
 
 function DuelScene:drawResult(mx, my)
-    love.graphics.setColor(0, 0, 0, 0.7)
+    local R = D.RESULT
+    gfx.color(K.COLOR.BLACK, R.OVERLAY_ALPHA)
     love.graphics.rectangle("fill", 0, 0, gfx.W, gfx.H)
-    love.graphics.setFont(gfx.font(66))
-    love.graphics.setColor(1, 0.9, 0.4)
+    love.graphics.setFont(gfx.font(R.FONT))
+    gfx.color(K.COLOR.RESULT_TITLE)
     local session = self.session
     local winner = session.winner
     local message
@@ -313,25 +324,27 @@ function DuelScene:drawResult(mx, my)
         end
     else
         message = "Disconnected"
-        love.graphics.setFont(gfx.font(27))
-        love.graphics.setColor(1, 0.7, 0.6)
-        love.graphics.printf(session.disconnected, 0, 510, gfx.W, "center")
-        love.graphics.setFont(gfx.font(66))
-        love.graphics.setColor(1, 0.9, 0.4)
+        love.graphics.setFont(gfx.font(R.DETAIL_FONT))
+        gfx.color(K.COLOR.DISCONNECT)
+        love.graphics.printf(session.disconnected, 0, R.DETAIL_Y, gfx.W, "center")
+        love.graphics.setFont(gfx.font(R.FONT))
+        gfx.color(K.COLOR.RESULT_TITLE)
     end
-    love.graphics.printf(message, 0, 420, gfx.W, "center")
-    self.resultButton = gfx.button("Back to menu", gfx.W / 2 - 150, 555, 300, 66, true, mx, my, 27)
+    love.graphics.printf(message, 0, R.TITLE_Y, gfx.W, "center")
+    self.resultButton = gfx.button("Back to menu", gfx.W / 2 - R.BUTTON_W / 2, R.BUTTON_Y, R.BUTTON_W, R.BUTTON_H,
+        true, mx, my, R.BUTTON_FONT)
 end
 
 function DuelScene:drawCurtain()
-    love.graphics.setColor(0.03, 0.03, 0.06, 1)
+    local S = D.CURTAIN
+    gfx.color(K.COLOR.CURTAIN_FILL)
     love.graphics.rectangle("fill", 0, 0, gfx.W, gfx.H)
-    love.graphics.setFont(gfx.font(54))
-    love.graphics.setColor(1, 0.9, 0.5)
-    love.graphics.printf(("Player %d"):format(self.viewer + 1), 0, 390, gfx.W, "center")
-    love.graphics.setFont(gfx.font(27))
-    love.graphics.setColor(0.8, 0.85, 0.95)
-    love.graphics.printf("Pass the controls over, then click to continue", 0, 480, gfx.W, "center")
+    love.graphics.setFont(gfx.font(S.TITLE_FONT))
+    gfx.color(K.COLOR.TITLE)
+    love.graphics.printf(("Player %d"):format(self.viewer + 1), 0, S.TITLE_Y, gfx.W, "center")
+    love.graphics.setFont(gfx.font(S.HINT_FONT))
+    gfx.color(K.COLOR.TEXT_BLURB)
+    love.graphics.printf("Pass the controls over, then click to continue", 0, S.HINT_Y, gfx.W, "center")
 end
 
 ----------------------------------------------------------------------------------------------

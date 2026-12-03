@@ -22,6 +22,7 @@ end
 local engine = require("src.engine.core")
 local text = require("src.engine.text")
 local anim = require("src.ui.anim")
+local K = require("src.engine.luaconstants")
 
 local scene
 local screenshot
@@ -40,20 +41,20 @@ function love.load(args)
 
     for i, a in ipairs(args or {}) do
         if a == "--smoke" then
-            require("src.game.smoke")(tonumber(args[i + 1]) or 300)
+            require("src.game.smoke")(tonumber(args[i + 1]) or K.DEV.SMOKE_STEPS)
             love.event.quit()
             return
         elseif a == "--nettest" then
-            require("src.game.nettest")(tonumber(args[i + 1]) or 600)
+            require("src.game.nettest")(tonumber(args[i + 1]) or K.DEV.NETTEST_STEPS)
             love.event.quit()
             return
         elseif a == "--netshot" then
-            local _, clientSession = require("src.game.nettest")(tonumber(args[i + 1]) or 60, { keepOpen = true })
+            local _, clientSession = require("src.game.nettest")(tonumber(args[i + 1]) or K.DEV.NETSHOT_STEPS, { keepOpen = true })
             scene = require("src.scenes.duel").new(switch, clientSession)
             screenshot = { frames = 0 }
             return
         elseif a == "--uisim" then
-            require("src.game.uisim")(switch, tonumber(args[i + 1]) or 500)
+            require("src.game.uisim")(switch, tonumber(args[i + 1]) or K.DEV.UISIM_STEPS)
             love.event.quit()
             return
         elseif a == "--shot" then
@@ -71,9 +72,9 @@ function love.update(dt)
     if scene and scene.update then scene:update(dt) end
     if not screenshot then return end
     screenshot.frames = screenshot.frames + 1
-    if screenshot.frames == 3 then love.graphics.captureScreenshot("shot.png") end
-    if screenshot.frames == 8 then
-        print("screenshot saved to " .. love.filesystem.getSaveDirectory() .. "/shot.png")
+    if screenshot.frames == K.DEV.SCREENSHOT_CAPTURE_FRAME then love.graphics.captureScreenshot(K.DEV.SCREENSHOT_FILE) end
+    if screenshot.frames == K.DEV.SCREENSHOT_QUIT_FRAME then
+        print("screenshot saved to " .. love.filesystem.getSaveDirectory() .. "/" .. K.DEV.SCREENSHOT_FILE)
         love.event.quit()
     end
 end
@@ -82,6 +83,7 @@ function love.draw() if scene then scene:draw() end end
 
 function love.mousemoved(x, y) if scene and scene.mousemoved then scene:mousemoved(x, y) end end
 function love.mousepressed(x, y, b) if scene and scene.mousepressed then scene:mousepressed(x, y, b) end end
+function love.mousereleased(x, y, b) if scene and scene.mousereleased then scene:mousereleased(x, y, b) end end
 function love.wheelmoved(dx, dy) if scene and scene.wheelmoved then scene:wheelmoved(dx, dy) end end
 function love.keypressed(key) if scene and scene.keypressed then scene:keypressed(key) end end
 function love.textinput(t) if scene and scene.textinput then scene:textinput(t) end end

@@ -2,6 +2,8 @@
 --   anim.to(sprite, { x = 400, alpha = 0 }, 0.3, { ease = "cubicOut", delay = 0.1, onDone = fn })
 -- main.lua calls anim.update(dt) every frame. A new tween on a field replaces any running tween
 -- on that same field. Set anim.enabled = false to make every tween finish instantly (tests, tools).
+local K = require("src.engine.luaconstants")
+
 local anim = {}
 
 anim.enabled = true
@@ -19,7 +21,7 @@ local easings = {
         return 4 * t * t * t + 1
     end,
     backOut = function(t)
-        local c = 1.70158
+        local c = K.ANIM.BACK_OVERSHOOT
         t = t - 1
         return 1 + (c + 1) * t * t * t + c * t * t
     end,
@@ -49,8 +51,8 @@ function anim.to(target, props, duration, opts)
     end
 
     local tween = {
-        target = target, props = {}, t = -(opts.delay or 0), duration = math.max(duration or 0, 1e-6),
-        ease = type(opts.ease) == "function" and opts.ease or easings[opts.ease or "cubicOut"] or easings.cubicOut,
+        target = target, props = {}, t = -(opts.delay or 0), duration = math.max(duration or 0, K.ANIM.MIN_DURATION),
+        ease = type(opts.ease) == "function" and opts.ease or easings[opts.ease or K.ANIM.DEFAULT_EASE] or easings[K.ANIM.DEFAULT_EASE],
         onDone = opts.onDone,
     }
     for key, value in pairs(props) do

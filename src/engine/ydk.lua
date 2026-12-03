@@ -34,7 +34,21 @@ function ydk.list(dir)
     return files
 end
 
--- Saves a deck to a project-relative .ydk file.
+-- Folder that holds decks/, assets/ ... on disk: the folder of the .exe when fused, else the project folder.
+-- (love.filesystem can only write to LÖVE's save folder, so decks are written here with plain io instead.)
+local function projectRoot()
+    if love.filesystem.isFused() then return love.filesystem.getSourceBaseDirectory() end
+    return love.filesystem.getSource()
+end
+
+-- Where a project-relative path really is on disk; for files that only exist in LÖVE's save folder, that folder.
+function ydk.realPath(path)
+    local dir = love.filesystem.getRealDirectory(path)
+    if dir then return dir .. "/" .. path end
+    return projectRoot() .. "/" .. path
+end
+
+-- Saves a deck to a project-relative .ydk file (normally ./decks/<name>.ydk next to the game).
 -- Returns true on success, or false and an error message.
 function ydk.save(path, deck)
     if type(path) ~= "string" or path == "" or type(deck) ~= "table" then
@@ -63,10 +77,24 @@ function ydk.save(path, deck)
     ok, err = writeSection("!side", deck.side)
     if not ok then return false, err end
 
+    local contents = table.concat(lines, "\n") .. "\n"
+
+    -- Write into the real project folder so the file lands in ./decks/ where it can be found and shared.
+    local file = io.open(projectRoot() .. "/" .. path, "wb")
+    if file then
+        local written = file:write(contents)
+        file:close()
+        if written then
+            -- an older copy in LÖVE's save folder would shadow this file when loading; drop it
+            love.filesystem.remove(path)
+            return true
+        end
+    end
+
+    -- Fallback (e.g. the game is running from a .love archive): LÖVE's save folder.
     local directory = path:match("^(.*)/[^/]+$")
     if directory then love.filesystem.createDirectory(directory) end
-
-    return love.filesystem.write(path, table.concat(lines, "\n") .. "\n")
+    return love.filesystem.write(path, contents)
 end
 
 return ydk

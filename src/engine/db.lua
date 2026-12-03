@@ -96,6 +96,7 @@ end
 -- Returns a card table or nil. Fields: code, alias, type, level, lscale, rscale, attribute, race,
 -- attack, defense, link_marker, setcodes (array), name, desc, strings (array of 16), ot, category.
 function db.getCard(code)
+    -- if not code then return end
     local card = cache[code]
     if card ~= nil then return card or nil end
 
@@ -118,14 +119,24 @@ function db.getName(code)
 end
 
 -- Case-insensitive name search. Returns an array of card tables (at most `limit`, default 50).
-function db.searchByName(text, limit)
+-- With `includeText`, the card's effect text is searched as well as its name.
+function db.searchByName(text, limit, includeText)
     local results, seen = {}, {}
     limit = limit or 50
     for _, d in ipairs(databases) do
-        local rows = d:query(
-            CARD_SQL .. " WHERE t.name LIKE ? ORDER BY t.name LIMIT ?",
-            { "%" .. text .. "%", limit - #results }
-        )
+        local pattern = "%" .. text .. "%"
+        local rows
+        if includeText then
+            rows = d:query(
+                CARD_SQL .. ' WHERE t.name LIKE ? OR t."desc" LIKE ? ORDER BY t.name LIMIT ?',
+                { pattern, pattern, limit - #results }
+            )
+        else
+            rows = d:query(
+                CARD_SQL .. " WHERE t.name LIKE ? ORDER BY t.name LIMIT ?",
+                { pattern, limit - #results }
+            )
+        end
         for _, row in ipairs(rows) do
             if not seen[row.id] then
                 seen[row.id] = true

@@ -1,5 +1,6 @@
 -- Title screen: choose how to play.
 local gfx = require("src.ui.gfx")
+local K = require("src.engine.luaconstants")
 
 local Scene = {}
 Scene.__index = Scene
@@ -20,18 +21,20 @@ end
 function Scene:destroy() end
 
 function Scene:draw()
+    local S = K.MENU
     gfx.beginFrame()
-    love.graphics.clear(0.04, 0.05, 0.08)
-    love.graphics.setFont(gfx.font(84))
-    love.graphics.setColor(1, 0.9, 0.5)
-    love.graphics.printf("YGlOve", 0, 180, gfx.W, "center")
-    love.graphics.setFont(gfx.font(24))
-    love.graphics.setColor(0.7, 0.75, 0.9)
-    love.graphics.printf("Yu-Gi-Oh! on the EDOPro core", 0, 288, gfx.W, "center")
+    gfx.clear()
+    love.graphics.setFont(gfx.font(S.TITLE_FONT))
+    gfx.color(K.COLOR.TITLE)
+    love.graphics.printf("YGlOve", 0, S.TITLE_Y, gfx.W, "center")
+    love.graphics.setFont(gfx.font(S.SUBTITLE_FONT))
+    gfx.color(K.COLOR.SUBTITLE)
+    love.graphics.printf("Yu-Gi-Oh! on the EDOPro core", 0, S.SUBTITLE_Y, gfx.W, "center")
 
     self.rects = {}
     for i, entry in ipairs(ENTRIES) do
-        local rect = gfx.button(entry.label, gfx.W / 2 - 240, 405 + (i - 1) * 105, 480, 81, true, self.mx, self.my, 30)
+        local rect = gfx.button(entry.label, gfx.W / 2 - S.BUTTON_W / 2, S.BUTTON_Y + (i - 1) * S.BUTTON_PITCH,
+            S.BUTTON_W, S.BUTTON_H, true, self.mx, self.my, S.BUTTON_FONT)
         rect.entry = entry
         self.rects[i] = rect
     end

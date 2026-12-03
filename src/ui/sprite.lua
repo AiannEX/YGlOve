@@ -14,15 +14,16 @@
 -- flip (0..1, managed by flipTo), faceDown, code, dim, sleeve.
 local anim = require("src.ui.anim")
 local gfx = require("src.ui.gfx")
+local K = require("src.engine.luaconstants")
 
 local Sprite = {}
 Sprite.__index = Sprite
 
-local DEFAULT_TIME = 0.3
+local DEFAULT_TIME = K.ANIM.DEFAULT_TIME
 
 function Sprite.new(fields)
     local s = setmetatable({
-        code = 0, x = 0, y = 0, w = 96, h = 138, rot = 0, scale = 1, alpha = 1, lift = 0, flip = 0,
+        code = 0, x = 0, y = 0, w = K.BOARD.CARD_W, h = K.BOARD.CARD_H, rot = 0, scale = 1, alpha = 1, lift = 0, flip = 0,
         faceDown = false, dim = false,
     }, Sprite)
     for k, v in pairs(fields or {}) do s[k] = v end
@@ -88,8 +89,8 @@ function Sprite:flipTo(faceDown, duration, opts)
     self.faceDown = faceDown
     self.flip = 1
     opts = opts or {}
-    opts.ease = opts.ease or "quadInOut"
-    return self:animate({ flip = 0 }, duration or 0.25, opts)
+    opts.ease = opts.ease or K.ANIM.FLIP_EASE
+    return self:animate({ flip = 0 }, duration or K.BOARD.FLIP_TIME, opts)
 end
 
 -- Sets fields immediately and cancels any tween on them.
@@ -109,7 +110,7 @@ function Sprite:isAnimating() return anim.busy(self) end
 
 -- Axis-aligned bounds of the card as currently drawn (before scaling).
 function Sprite:bounds()
-    local quarter = math.abs(math.sin(self.rot)) > 0.5
+    local quarter = math.abs(math.sin(self.rot)) > K.BOARD.QUARTER_TURN_SIN
     local w, h = quarter and self.h or self.w, quarter and self.w or self.h
     return { x = self.x - w / 2, y = self.y - h / 2, w = w, h = h }
 end

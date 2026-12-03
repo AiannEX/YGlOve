@@ -1,19 +1,29 @@
 -- Deck selection and editor scene.
--- Selection and editing happen in this scene; selecting a deck replaces the list
--- with the editor. Escape/Back returns to deck selection.
+-- Selecting a deck replaces the list with the editor; Escape returns to deck selection.
+--
+-- Editor layout (see K.DECKEDIT in src/engine/luaconstants.lua; modelled on deckedit.png):
+--   left     big preview of the card under the mouse (or the selected one) with its name and text
+--   centre   "Database": scrolling grid of search results, search box, Remove / Add buttons, Save + deck name
+--   right    Main, Extra and Side Deck shown at the same time as grids of small cards
+-- Add Selected (also right-click or double-click a database card) puts the card in the Extra Deck when
+-- it is a Fusion / Synchro / Xyz / Link monster and in the Main Deck otherwise; hold Shift to send it to the
+-- Side Deck instead. Right-click a card in a deck (or press Remove Selected) to take it out.
 
+local bit = require("bit")
+local C = require("src.engine.constants")
+local K = require("src.engine.luaconstants")
 local db = require("src.engine.db")
 local ydk = require("src.engine.ydk")
+local text = require("src.engine.text")
 local gfx = require("src.ui.gfx")
+
+local E = K.DECKEDIT
+local COLOR = K.COLOR.DECKEDIT
 
 local Scene = {}
 Scene.__index = Scene
 
-local SECTION_NAMES = {
-    { id = "main", label = "Main Deck", max = 60 },
-    { id = "extra", label = "Extra Deck", max = 15 },
-    { id = "side", label = "Side Deck", max = 15 },
-}
+local EXTRA_DECK_TYPES = bit.bor(C.TYPE.FUSION, C.TYPE.SYNCHRO, C.TYPE.XYZ, C.TYPE.LINK)
 
 local function deckNameFromPath(path)
     return path:match("([^/]+)%.ydk$") or path
@@ -31,8 +41,8 @@ local function loadDecks()
             deck.side = deck.side or {}
 
             local missing = 0
-            for _, sectionName in ipairs({ "main", "extra", "side" }) do
-                for _, code in ipairs(deck[sectionName]) do
+            for _, section in ipairs(E.SECTIONS) do
+                for _, code in ipairs(deck[section.id]) do
                     if not db.getCard(code) then missing = missing + 1 end
                 end
             end
@@ -55,16 +65,92 @@ local function safeFilename(name)
 end
 
 local function isExtraDeckCard(card)
-    if not card then return false end
-    local bit = require("bit")
-    local extraTypes = bit.bor(0x40, 0x200, 0x800, 0x4000000)
-    return bit.band(card.type or 0, extraTypes) ~= 0
+    return card ~= nil and bit.band(card.type or 0, EXTRA_DECK_TYPES) ~= 0
 end
 
 local function cardDescription(card)
     if not card then return "" end
-    return (card.desc or ""):gsub("~", "\n")
+    return (((card.desc or ""):gsub("~", "\n")))
 end
+
+local function shiftDown()
+    return love.keyboard.isDown("lshift", "rshift")
+end
+
+local function sectionConfig(id)
+    for _, section in ipairs(E.SECTIONS) do
+        if section.id == id then return section end
+    end
+end
+
+----------------------------------------------------------------------------------------------
+-- Small drawing helpers
+----------------------------------------------------------------------------------------------
+
+local function fillRect(color, x, y, w, h, radius, alpha)
+    gfx.color(color, alpha)
+    love.graphics.rectangle("fill", x, y, w, h, radius, radius)
+end
+
+-- Border drawn inside the rectangle (a plain "line" rectangle is centred on its edge).
+local function borderRect(color, x, y, w, h, radius, width, alpha)
+    width = width or 1
+    love.graphics.setLineWidth(width)
+    gfx.color(color, alpha)
+    love.graphics.rectangle("line", x + width / 2, y + width / 2, w - width, h - width, radius, radius)
+    love.graphics.setLineWidth(1)
+end
+
+-- Heading with a dark outline, like the panel titles in the mockup.
+local function outlinedText(str, x, y, font, limit, align)
+    local o = E.TITLE_OUTLINE
+    love.graphics.setFont(font)
+    gfx.color(COLOR.TITLE_OUTLINE)
+    for dx = -o, o, o do
+        for dy = -o, o, o do
+            if dx ~= 0 or dy ~= 0 then love.graphics.printf(str, x + dx, y + dy, limit, align or "left") end
+        end
+    end
+    gfx.color(COLOR.TITLE_TEXT)
+    love.graphics.printf(str, x, y, limit, align or "left")
+end
+
+-- Largest font from `sizes` (descending) in which `str` fits on one line within `maxWidth`.
+local function fitFont(str, maxWidth, sizes)
+    for _, size in ipairs(sizes) do
+        local f = gfx.font(size)
+        if f:getWidth(str) <= maxWidth then return f end
+    end
+    return gfx.font(sizes[#sizes])
+end
+
+-- Single line of text in a box: when it is wider than the box, its end stays visible (typing).
+local function drawFieldText(str, caret, rect, size, color, align)
+    local f = gfx.font(size)
+    love.graphics.setFont(f)
+    local avail = rect.w - E.FIELD_PAD * 2
+    local shown = str .. caret
+    local w = f:getWidth(shown)
+    local y = rect.y + (rect.h - f:getHeight()) / 2
+    gfx.pushClip(rect.x + E.FIELD_PAD, rect.y, avail, rect.h)
+    gfx.color(color)
+    if w > avail then
+        love.graphics.print(shown, rect.x + E.FIELD_PAD + avail - w, y)
+    elseif align == "center" then
+        love.graphics.print(shown, rect.x + (rect.w - w) / 2, y)
+    else
+        love.graphics.print(shown, rect.x + E.FIELD_PAD, y)
+    end
+    gfx.popClip()
+end
+
+local function caretOn(focused)
+    return (focused and love.timer.getTime() % 1 < K.UI.CARET_ON) and "|" or ""
+end
+
+----------------------------------------------------------------------------------------------
+-- Scene state
+----------------------------------------------------------------------------------------------
 
 function Scene.new(switch, mode)
     local self = setmetatable({
@@ -75,19 +161,19 @@ function Scene.new(switch, mode)
         decks = loadDecks(),
         view = "select",
         selectedDeck = nil,
-        selectedCard = nil,
-        selectedDeckCard = nil,
-        activeSection = "main",
+        selectedCard = nil,        -- card picked in the database (or clicked in a deck): what Add Selected adds
+        selectedDeckCard = nil,    -- { section = "main"|"extra"|"side", index = n }: what Remove Selected removes
         searchText = "",
+        includeText = false,
         searchResults = {},
-        searchScroll = 0,
-        deckScroll = 0,
-        deckName = "New Deck",
+        dbScroll = 0,              -- pixels
+        sectionScroll = { main = 0, extra = 0, side = 0 }, -- rows
+        deckName = E.NEW_DECK_NAME,
         status = "",
         statusTime = 0,
         rows = {},
-        resultRows = {},
-        deckRows = {},
+        dbRects = {},
+        deckRects = {},
     }, Scene)
 
     self:refreshSearch()
@@ -102,9 +188,17 @@ function Scene:setStatus(message)
 end
 
 function Scene:refreshSearch()
-    local query = self.searchText or ""
-    self.searchResults = db.searchByName(query, 500)
-    self.searchScroll = math.min(self.searchScroll, math.max(0, #self.searchResults - 1))
+    self.searchResults = db.searchByName(self.searchText or "", E.SEARCH_LIMIT, self.includeText)
+    self.dbScroll = 0
+end
+
+function Scene:resetEditorState()
+    self.selectedCard = nil
+    self.selectedDeckCard = nil
+    self.searchText = ""
+    self.dragging = nil
+    self.sectionScroll = { main = 0, extra = 0, side = 0 }
+    self.searchFocused, self.nameFocused = false, false
 end
 
 function Scene:openDeck(index)
@@ -112,12 +206,7 @@ function Scene:openDeck(index)
     if not deck then return end
 
     self.selectedDeck = deck
-    self.selectedCard = nil
-    self.selectedDeckCard = nil
-    self.activeSection = "main"
-    self.searchText = ""
-    self.searchScroll = 0
-    self.deckScroll = 0
+    self:resetEditorState()
     self.deckName = deck.name
     self.status = ""
     self.view = "editor"
@@ -125,22 +214,10 @@ function Scene:openDeck(index)
 end
 
 function Scene:createDeck()
-    self.selectedDeck = {
-        main = {},
-        extra = {},
-        side = {},
-        path = nil,
-        name = "New Deck",
-        missing = 0,
-    }
-    self.selectedCard = nil
-    self.selectedDeckCard = nil
-    self.activeSection = "main"
-    self.searchText = ""
-    self.searchScroll = 0
-    self.deckScroll = 0
-    self.deckName = "New Deck"
-    self.status = "New deck"
+    self.selectedDeck = { main = {}, extra = {}, side = {}, path = nil, name = E.NEW_DECK_NAME, missing = 0 }
+    self:resetEditorState()
+    self.deckName = E.NEW_DECK_NAME
+    self:setStatus("New deck")
     self.view = "editor"
     self:refreshSearch()
 end
@@ -154,38 +231,57 @@ function Scene:backToSelection()
     self.status = ""
 end
 
-function Scene:currentSection()
-    return self.selectedDeck and self.selectedDeck[self.activeSection] or {}
+-- Keeps the card at `index` of a section inside the visible rows.
+function Scene:ensureVisible(id, index)
+    local cfg = sectionConfig(id)
+    local row = math.floor((index - 1) / E.DECK_COLUMNS)
+    local scroll = self.sectionScroll[id]
+    if row < scroll then scroll = row end
+    if row >= scroll + cfg.rows then scroll = row - cfg.rows + 1 end
+    self.sectionScroll[id] = scroll
 end
 
-function Scene:addSelectedCard()
-    if not self.selectedCard or not self.selectedDeck then return end
+function Scene:clampSectionScroll(id)
+    local cfg = sectionConfig(id)
+    local totalRows = math.ceil(#self.selectedDeck[id] / E.DECK_COLUMNS)
+    self.sectionScroll[id] = math.max(0, math.min(self.sectionScroll[id], totalRows - cfg.rows))
+end
 
-    local section = self:currentSection()
-    local maxCards = self.activeSection == "main" and 60 or 15
-    if #section >= maxCards then
-        self:setStatus(("%s is full (%d cards)"):format(
-            self.activeSection == "main" and "Main Deck" or
-            (self.activeSection == "extra" and "Extra Deck" or "Side Deck"),
-            maxCards
-        ))
+-- Adds a card to the Extra Deck (Fusion / Synchro / Xyz / Link), the Main Deck, or the Side Deck (toSide).
+function Scene:addCard(card, toSide)
+    if not card or not self.selectedDeck then return end
+
+    local id = toSide and "side" or (isExtraDeckCard(card) and "extra" or "main")
+    local cfg = sectionConfig(id)
+    local section = self.selectedDeck[id]
+    if #section >= cfg.max then
+        self:setStatus(("%s is full (%d cards)"):format(cfg.label, cfg.max))
         return
     end
 
-    section[#section + 1] = self.selectedCard.code
-    self.selectedDeckCard = #section
-    self.deckScroll = math.max(0, #section - 10)
-    self:setStatus("Added " .. (self.selectedCard.name or tostring(self.selectedCard.code)))
+    section[#section + 1] = card.code
+    self.deckRects = {}
+    self.selectedDeckCard = { section = id, index = #section }
+    self:ensureVisible(id, #section)
+    self:setStatus(("Added %s to the %s"):format(card.name ~= "" and card.name or tostring(card.code), cfg.label))
+end
+
+function Scene:selectedDeckCardCode()
+    local s = self.selectedDeckCard
+    return s and self.selectedDeck and self.selectedDeck[s.section][s.index] or nil
 end
 
 function Scene:removeSelectedCard()
-    local section = self:currentSection()
-    local index = self.selectedDeckCard
-    if not index or not section[index] then return end
+    local s = self.selectedDeckCard
+    if not s or not self.selectedDeck then return end
+    local section = self.selectedDeck[s.section]
+    if not section[s.index] then return end
 
-    local removed = table.remove(section, index)
+    local removed = table.remove(section, s.index)
+    self.deckRects = {}
     self.selectedDeckCard = nil
-    self:setStatus("Removed card #" .. tostring(removed))
+    self:clampSectionScroll(s.section)
+    self:setStatus("Removed " .. (db.getName(removed) or ("card #" .. tostring(removed))))
 end
 
 function Scene:saveDeck()
@@ -211,13 +307,14 @@ function Scene:saveDeck()
         self:setStatus("Save failed: " .. tostring(err))
         return
     end
+    local where = ydk.realPath(path)
 
     self.selectedDeck.path = path
     self.selectedDeck.name = deckNameFromPath(path)
     self.deckName = self.selectedDeck.name
-    self:setStatus("Saved " .. path)
+    self:setStatus("Saved to ./decks/" .. name .. ".ydk") --.. where)
     self.decks = loadDecks()
-    for i, deck in ipairs(self.decks) do
+    for _, deck in ipairs(self.decks) do
         if deck.path == path then
             self.selectedDeck = deck
             break
@@ -225,253 +322,353 @@ function Scene:saveDeck()
     end
 end
 
+----------------------------------------------------------------------------------------------
+-- Deck list ("select" view)
+----------------------------------------------------------------------------------------------
+
 function Scene:drawSelection()
-    love.graphics.setFont(gfx.font(51))
-    love.graphics.setColor(1, 0.9, 0.5)
-    love.graphics.printf("Deck Editor", 0, 54, gfx.W, "center")
+    local S = E.SELECT
+    love.graphics.setFont(gfx.font(S.TITLE_FONT))
+    gfx.color(K.COLOR.TITLE)
+    love.graphics.printf("Deck Editor", 0, S.TITLE_Y, gfx.W, "center")
 
-    love.graphics.setFont(gfx.font(22))
-    love.graphics.setColor(0.7, 0.75, 0.9)
-    love.graphics.printf("Select a deck to edit or create a new one", 0, 126, gfx.W, "center")
+    love.graphics.setFont(gfx.font(S.SUBTITLE_FONT))
+    gfx.color(K.COLOR.SUBTITLE)
+    love.graphics.printf("Select a deck to edit or create a new one", 0, S.SUBTITLE_Y, gfx.W, "center")
 
-    gfx.panel(240, 195, 1440, 700, 0.9)
+    gfx.panel(S.PANEL.X, S.PANEL.Y, S.PANEL.W, S.PANEL.H, S.PANEL.ALPHA)
 
     self.rows = {}
     if #self.decks == 0 then
-        love.graphics.setFont(gfx.font(25))
-        love.graphics.setColor(1, 0.65, 0.5)
-        love.graphics.printf("No decks found. Create a new deck to get started.", 280, 450, 1360, "center")
+        love.graphics.setFont(gfx.font(S.EMPTY_FONT))
+        gfx.color(K.COLOR.WARNING)
+        love.graphics.printf("No decks found. Create a new deck to get started.", S.EMPTY_X, S.EMPTY_Y, S.EMPTY_W, "center")
     else
         for i, deck in ipairs(self.decks) do
             local rect = {
-                x = 270, y = 225 + (i - 1) * 68,
-                w = 1380, h = 60, index = i,
+                x = S.ROW_X, y = S.ROW_Y + (i - 1) * S.ROW_PITCH,
+                w = S.ROW_W, h = S.ROW_H, index = i,
             }
-            if rect.y + rect.h > 865 then break end
+            if rect.y + rect.h > S.ROW_BOTTOM then break end
 
             local hovered = gfx.inside(rect, self.mx, self.my)
-            love.graphics.setColor(hovered and 0.20 or 0.12, 0.20, hovered and 0.42 or 0.28)
-            love.graphics.rectangle("fill", rect.x, rect.y, rect.w, rect.h, 7, 7)
+            fillRect(hovered and K.COLOR.ROW_SELECTED or K.COLOR.ROW, rect.x, rect.y, rect.w, rect.h, S.ROW_RADIUS)
 
-            love.graphics.setFont(gfx.font(23))
-            love.graphics.setColor(1, 1, 1)
-            love.graphics.print(deck.name, rect.x + 18, rect.y + 15)
+            love.graphics.setFont(gfx.font(S.NAME_FONT))
+            gfx.color(K.COLOR.TEXT)
+            love.graphics.print(deck.name, rect.x + S.TEXT_X, rect.y + S.NAME_Y)
 
-            love.graphics.setFont(gfx.font(18))
-            love.graphics.setColor(0.7, 0.8, 0.95)
-            local counts = ("%d Main  /  %d Extra  /  %d Side"):format(
-                #deck.main, #deck.extra, #deck.side
-            )
-            love.graphics.printf(counts, rect.x + 650, rect.y + 17, 500, "right")
+            love.graphics.setFont(gfx.font(S.INFO_FONT))
+            gfx.color(K.COLOR.TEXT_DIM)
+            local counts = ("%d Main  /  %d Extra  /  %d Side"):format(#deck.main, #deck.extra, #deck.side)
+            love.graphics.printf(counts, rect.x + S.COUNTS_X, rect.y + S.INFO_Y, S.COUNTS_W, "right")
 
             if deck.missing > 0 then
-                love.graphics.setColor(1, 0.55, 0.4)
-                love.graphics.printf(deck.missing .. " missing from database", rect.x + 950, rect.y + 17, 400, "right")
+                gfx.color(K.COLOR.WARNING)
+                love.graphics.printf(deck.missing .. " missing from database", rect.x + S.MISSING_X, rect.y + S.INFO_Y, S.MISSING_W, "right")
             end
 
             self.rows[#self.rows + 1] = rect
         end
     end
 
-    self.createRect = gfx.button(
-        "Create New Deck", 270, 920, 260, 64, true, self.mx, self.my, 24
-    )
-    self.backRect = gfx.button("Back", 45, 990, 150, 54, true, self.mx, self.my, 22)
+    self.createRect = gfx.button("Create New Deck", S.CREATE.X, S.CREATE.Y, S.CREATE.W, S.CREATE.H, true, self.mx, self.my, S.CREATE.FONT)
+    self.backRect = gfx.button("Back", S.BACK.X, S.BACK.Y, S.BACK.W, S.BACK.H, true, self.mx, self.my, S.BACK.FONT)
 end
 
-function Scene:drawSearchPanel()
-    gfx.panel(35, 185, 570, 700, 0.94)
+----------------------------------------------------------------------------------------------
+-- Editor: preview (left)
+----------------------------------------------------------------------------------------------
 
-    love.graphics.setFont(gfx.font(27))
-    love.graphics.setColor(1, 0.9, 0.6)
-    love.graphics.print("Card Database", 58, 202)
-
-    self.searchRect = { x = 55, y = 250, w = 530, h = 48 }
-    love.graphics.setColor(0.10, 0.11, 0.16)
-    love.graphics.rectangle("fill", self.searchRect.x, self.searchRect.y, self.searchRect.w, self.searchRect.h, 5, 5)
-    love.graphics.setColor(0.35, 0.55, 0.9)
-    love.graphics.rectangle("line", self.searchRect.x, self.searchRect.y, self.searchRect.w, self.searchRect.h, 5, 5)
-    love.graphics.setFont(gfx.font(21))
-    love.graphics.setColor(1, 1, 1)
-    local caret = (self.searchFocused and love.timer.getTime() % 1 < 0.5) and "|" or ""
-    love.graphics.print((self.searchText == "" and not self.searchFocused) and "Search by card name..." .. caret or self.searchText .. caret,
-        self.searchRect.x + 12, self.searchRect.y + 11)
-
-    self.resultRows = {}
-    local first = self.searchScroll + 1
-    for i = first, math.min(#self.searchResults, first + 10) do
-        local card = self.searchResults[i]
-        local row = {
-            x = 55, y = 315 + (i - first) * 49,
-            w = 530, h = 44, index = i, card = card,
-        }
-        local selected = self.selectedCard and self.selectedCard.code == card.code
-        local hovered = gfx.inside(row, self.mx, self.my)
-        love.graphics.setColor(selected and 0.20 or (hovered and 0.17 or 0.10),
-            selected and 0.34 or 0.15, selected and 0.55 or 0.23)
-        love.graphics.rectangle("fill", row.x, row.y, row.w, row.h, 4, 4)
-
-        love.graphics.setFont(gfx.font(17))
-        love.graphics.setColor(1, 1, 1)
-        love.graphics.print(card.name ~= "" and card.name or ("#" .. card.code), row.x + 9, row.y + 4)
-        love.graphics.setFont(gfx.font(14))
-        love.graphics.setColor(0.7, 0.78, 0.9)
-        love.graphics.printf(tostring(card.code), row.x + 9, row.y + 24, row.w - 18, "right")
-
-        self.resultRows[#self.resultRows + 1] = row
-    end
-
-    love.graphics.setFont(gfx.font(15))
-    love.graphics.setColor(0.6, 0.68, 0.8)
-    love.graphics.printf(
-        ("%d results  |  Mouse wheel to scroll"):format(#self.searchResults),
-        55, 855, 530, "center"
-    )
+-- The card shown in the preview: the one under the mouse, else the selected one.
+function Scene:previewCard()
+    if self.hoverCard then return self.hoverCard end
+    if self.selectedCard then return self.selectedCard end
+    local code = self:selectedDeckCardCode()
+    return code and db.getCard(code) or nil
 end
 
-function Scene:drawDeckPanel()
-    gfx.panel(625, 185, 710, 700, 0.94)
+local function statText(value)
+    return value < 0 and "?" or tostring(value)
+end
 
-    love.graphics.setFont(gfx.font(27))
-    love.graphics.setColor(1, 0.9, 0.6)
-    love.graphics.print("Deck Contents", 650, 202)
-
-    self.sectionRects = {}
-    local sx = 650
-    local tabY = 250
-    local tabW = 205
-    for i, section in ipairs(SECTION_NAMES) do
-        local rect = { x = sx + (i - 1) * 220, y = tabY, w = tabW, h = 46, id = section.id }
-        local active = self.activeSection == section.id
-        love.graphics.setColor(active and 0.22 or 0.11, active and 0.34 or 0.15, active and 0.55 or 0.24)
-        love.graphics.rectangle("fill", rect.x, rect.y, rect.w, rect.h, 5, 5)
-        love.graphics.setFont(gfx.font(17))
-        love.graphics.setColor(1, 1, 1)
-        love.graphics.printf(section.label, rect.x + 4, rect.y + 5, rect.w - 8, "center")
-        local count = #self.selectedDeck[section.id]
-        love.graphics.setFont(gfx.font(14))
-        love.graphics.setColor(0.72, 0.8, 0.95)
-        love.graphics.printf(("%d/%d"):format(count, section.max), rect.x + 4, rect.y + 25, rect.w - 8, "center")
-        self.sectionRects[#self.sectionRects + 1] = rect
+-- Lines of the info block under the Database panel.
+local function infoLines(card)
+    local lines = { "[" .. card.code .. "]", "Category/", text.cardKind(card.type or 0) .. " Card" }
+    if bit.band(card.type or 0, C.TYPE.MONSTER) ~= 0 then
+        if bit.band(card.type, C.TYPE.LINK) ~= 0 then
+            lines[#lines + 1] = "Link/" .. card.level
+        elseif bit.band(card.type, C.TYPE.XYZ) ~= 0 then
+            lines[#lines + 1] = "Rank/" .. card.level
+        else
+            lines[#lines + 1] = "Level/" .. card.level
+        end
+        lines[#lines + 1] = "Type/" .. text.races(card.race or 0)
+        lines[#lines + 1] = "Attribute/" .. text.attributes(card.attribute or 0)
+        if bit.band(card.type, C.TYPE.LINK) ~= 0 then
+            lines[#lines + 1] = "ATK/" .. statText(card.attack or 0)
+        else
+            lines[#lines + 1] = ("ATK/%s DEF/%s"):format(statText(card.attack or 0), statText(card.defense or 0))
+        end
     end
-
-    local cards = self:currentSection()
-    self.deckRows = {}
-    local first = self.deckScroll + 1
-    for i = first, math.min(#cards, first + 10) do
-        local code = cards[i]
-        local info = db.getCard(code)
-        local row = {
-            x = 650, y = 310 + (i - first) * 48,
-            w = 660, h = 43, index = i,
-        }
-        local selected = self.selectedDeckCard == i
-        local hovered = gfx.inside(row, self.mx, self.my)
-        love.graphics.setColor(selected and 0.22 or (hovered and 0.17 or 0.10),
-            selected and 0.34 or 0.15, selected and 0.55 or 0.23)
-        love.graphics.rectangle("fill", row.x, row.y, row.w, row.h, 4, 4)
-
-        love.graphics.setFont(gfx.font(17))
-        love.graphics.setColor(1, 1, 1)
-        local label = info and info.name or ("Unknown card #" .. code)
-        love.graphics.print(label, row.x + 10, row.y + 10)
-        love.graphics.setFont(gfx.font(14))
-        love.graphics.setColor(0.65, 0.75, 0.9)
-        love.graphics.printf(tostring(code), row.x + 10, row.y + 12, row.w - 20, "right")
-        self.deckRows[#self.deckRows + 1] = row
-    end
-
-    self.removeRect = gfx.button(
-        "Remove Selected", 650, 845, 210, 44,
-        self.selectedDeckCard ~= nil, self.mx, self.my, 17
-    )
-    self.addRect = gfx.button(
-        "Add Selected Card", 880, 845, 250, 44,
-        self.selectedCard ~= nil, self.mx, self.my, 17
-    )
+    return lines
 end
 
 function Scene:drawPreview()
-    gfx.panel(1355, 185, 530, 700, 0.94)
-    love.graphics.setFont(gfx.font(27))
-    love.graphics.setColor(1, 0.9, 0.6)
-    love.graphics.print("Card Preview", 1380, 202)
+    local P = E.PREVIEW
+    fillRect(COLOR.PANEL, P.X, P.Y, P.W, P.H, P.RADIUS)
 
-    local card = self.selectedCard
-    if not card and self.selectedDeckCard then
-        local code = self:currentSection()[self.selectedDeckCard]
-        card = code and db.getCard(code)
-    end
-
+    local card = self:previewCard()
     if not card then
-        love.graphics.setFont(gfx.font(21))
-        love.graphics.setColor(0.65, 0.7, 0.82)
-        love.graphics.printf("Select a card from the database or deck.", 1390, 500, 460, "center")
+        love.graphics.setFont(gfx.font(P.HINT_FONT))
+        gfx.color(COLOR.MUTED_TEXT)
+        love.graphics.printf("Select a card from the database or a deck.", P.X + P.PAD, P.HINT_Y, P.W - P.PAD * 2, "center")
         return
     end
 
-    gfx.drawFace(card.code, 1505, 260, 230, 335)
+    local name = card.name ~= "" and card.name or ("#" .. card.code)
+    love.graphics.setFont(fitFont(name, P.W - P.PAD * 2, P.NAME_FONTS))
+    gfx.color(COLOR.TEXT)
+    local f = love.graphics.getFont()
+    love.graphics.printf(name, P.X + P.PAD, P.NAME_Y + (P.NAME_H - f:getHeight()) / 2, P.W - P.PAD * 2, "center")
 
-    love.graphics.setFont(gfx.font(21))
-    love.graphics.setColor(1, 1, 1)
-    love.graphics.printf(card.name or ("#" .. card.code), 1380, 610, 480, "center")
+    gfx.drawFace(card.code, P.IMAGE_X, P.IMAGE_Y, P.IMAGE_W, P.IMAGE_H)
 
-    love.graphics.setFont(gfx.font(16))
-    love.graphics.setColor(0.75, 0.82, 0.95)
-    local kind = isExtraDeckCard(card) and "Extra Deck monster" or "Main Deck card"
-    love.graphics.printf(kind, 1380, 642, 480, "center")
-
-    local stats = ""
-    if card.type and require("bit").band(card.type, 0x1) ~= 0 then
-        stats = ("ATK %s  /  DEF %s"):format(card.attack or 0, card.defense or 0)
-        if card.level and card.level > 0 then
-            stats = stats .. ("  /  Level %d"):format(card.level)
+    -- effect text: shrink the font until it fits above the bottom of the screen
+    local str = cardDescription(card)
+    local width = P.W - P.PAD * 2
+    local font = gfx.font(P.DESC_FONTS[#P.DESC_FONTS])
+    for _, size in ipairs(P.DESC_FONTS) do
+        local candidate = gfx.font(size)
+        local _, lines = candidate:getWrap(str, width)
+        if P.DESC_Y + #lines * candidate:getHeight() <= gfx.H - P.DESC_BOTTOM_MARGIN then
+            font = candidate
+            break
         end
     end
-    love.graphics.setColor(0.9, 0.82, 0.55)
-    love.graphics.printf(stats, 1380, 670, 480, "center")
+    love.graphics.setFont(font)
+    gfx.color(COLOR.TEXT)
+    love.graphics.printf(str, P.X + P.PAD, P.DESC_Y, width, "left")
+end
 
-    love.graphics.setFont(gfx.font(14))
-    love.graphics.setColor(0.78, 0.8, 0.86)
-    love.graphics.printf(cardDescription(card), 1380, 710, 480, "left")
+----------------------------------------------------------------------------------------------
+-- Editor: database (centre)
+----------------------------------------------------------------------------------------------
+
+function Scene:dbMaxScroll()
+    local D = E.DB
+    local rows = math.ceil(#self.searchResults / D.COLUMNS)
+    return math.max(0, (D.GRID_Y - D.VIEW_Y) + rows * D.PITCH_Y - D.VIEW_H)
+end
+
+-- Geometry of the scroll bar: track rect and thumb rect.
+function Scene:dbScrollbar()
+    local D = E.DB
+    local track = { x = D.SCROLLBAR_X, y = D.PANEL_Y + D.SCROLLBAR_INSET, w = D.SCROLLBAR_W, h = D.PANEL_H - D.SCROLLBAR_INSET * 2 }
+    local maxScroll = self:dbMaxScroll()
+    if maxScroll <= 0 then return track, nil end
+    local contentH = maxScroll + D.VIEW_H
+    local thumbH = math.max(D.SCROLLBAR_MIN_THUMB, track.h * D.VIEW_H / contentH)
+    local thumbY = track.y + (track.h - thumbH) * (self.dbScroll / maxScroll)
+    return track, { x = track.x, y = thumbY, w = track.w, h = thumbH }
+end
+
+function Scene:drawDatabase()
+    local D = E.DB
+    -- panel: thick dark border around the background colour
+    fillRect(COLOR.PANEL, D.PANEL_X, D.PANEL_Y, D.PANEL_W, D.PANEL_H, D.RADIUS)
+    fillRect(COLOR.BACKGROUND, D.PANEL_X + D.BORDER, D.PANEL_Y + D.BORDER, D.PANEL_W - D.BORDER * 2, D.PANEL_H - D.BORDER * 2, D.RADIUS - D.BORDER / 2)
+
+    self.dbScroll = math.max(0, math.min(self.dbScroll, self:dbMaxScroll()))
+    self.dbRects = {}
+    gfx.pushClip(D.VIEW_X, D.VIEW_Y, D.VIEW_W, D.VIEW_H)
+    local firstRow = math.max(0, math.floor((self.dbScroll - (D.GRID_Y - D.VIEW_Y)) / D.PITCH_Y))
+    local lastRow = math.floor((self.dbScroll + D.VIEW_H) / D.PITCH_Y)
+    for row = firstRow, lastRow do
+        for col = 0, D.COLUMNS - 1 do
+            local i = row * D.COLUMNS + col + 1
+            local card = self.searchResults[i]
+            if card then
+                local rect = { x = D.GRID_X + col * D.PITCH_X, y = D.GRID_Y + row * D.PITCH_Y - self.dbScroll, w = D.CARD_W, h = D.CARD_H, card = card }
+                gfx.drawFace(card.code, rect.x, rect.y, rect.w, rect.h)
+                if self.selectedCard and self.selectedCard.code == card.code then
+                    borderRect(COLOR.SELECTED_FRAME, rect.x - D.FRAME_MARGIN, rect.y - D.FRAME_MARGIN,
+                        rect.w + D.FRAME_MARGIN * 2, rect.h + D.FRAME_MARGIN * 2, 0, D.FRAME_WIDTH)
+                end
+                -- only the part inside the panel can be clicked
+                local hit = { x = rect.x, y = math.max(rect.y, D.VIEW_Y), w = rect.w,
+                    h = math.min(rect.y + rect.h, D.VIEW_Y + D.VIEW_H) - math.max(rect.y, D.VIEW_Y), card = card }
+                if hit.h > 0 then self.dbRects[#self.dbRects + 1] = hit end
+            end
+        end
+    end
+    gfx.popClip()
+
+    -- scroll bar
+    local track, thumb = self:dbScrollbar()
+    if thumb then fillRect(COLOR.SCROLLBAR, thumb.x, thumb.y, thumb.w, thumb.h, D.SCROLLBAR_RADIUS) end
+    self.scrollTrack, self.scrollThumb = track, thumb
+
+    outlinedText("Database", D.TITLE_X, D.TITLE_Y, gfx.font(E.TITLE_FONT), D.PANEL_W)
+    love.graphics.setFont(gfx.font(D.COUNT_FONT))
+    gfx.color(COLOR.COUNT_TEXT)
+    love.graphics.printf(("%d results"):format(#self.searchResults), D.COUNT_RIGHT - D.COUNT_W, D.COUNT_Y, D.COUNT_W, "right")
+end
+
+function Scene:drawSearch()
+    local S = E.SEARCH
+    local r = S.RECT
+    self.searchRect = r
+    fillRect(COLOR.BACKGROUND, r.x, r.y, r.w, r.h, S.RADIUS)
+    borderRect(COLOR.ACCENT, r.x, r.y, r.w, r.h, S.RADIUS, S.BORDER)
+    if self.searchText == "" and not self.searchFocused then
+        drawFieldText("Search by card name...", "", r, S.FONT, COLOR.PLACEHOLDER)
+    else
+        drawFieldText(self.searchText, caretOn(self.searchFocused), r, S.FONT, COLOR.TEXT)
+    end
+
+    -- "include text search" checkbox
+    local c = S.CHECKBOX
+    local label = "INCLUDE TEXT SEARCH"
+    local labelFont = gfx.font(S.LABEL_FONT)
+    love.graphics.setFont(labelFont)
+    gfx.color(COLOR.TEXT)
+    love.graphics.print(label, S.LABEL_X, S.LABEL_Y)
+    local boxX = S.LABEL_X + labelFont:getWidth(label) + c.label_gap
+    borderRect(COLOR.TEXT, boxX, c.y, c.w, c.h, c.radius, c.border)
+    if self.includeText then
+        local inset = c.border + c.gap
+        fillRect(COLOR.ACCENT, boxX + inset, c.y + inset, c.w - inset * 2, c.h - inset * 2, c.radius)
+    end
+    self.checkRect = { x = S.LABEL_X, y = S.CHECK_HIT_Y, w = boxX + c.w - S.LABEL_X, h = S.CHECK_HIT_H }
+end
+
+-- Rounded button with centred (possibly two-line) text.
+local function drawButton(rect, label, color, enabled, mx, my, size, textColor)
+    local hovered = enabled and gfx.inside(rect, mx, my)
+    local alpha = enabled and 1 or E.BUTTON_DISABLED_ALPHA
+    fillRect(color, rect.x, rect.y, rect.w, rect.h, E.BUTTON_RADIUS, alpha)
+    if hovered then fillRect(COLOR.TEXT, rect.x, rect.y, rect.w, rect.h, E.BUTTON_RADIUS, E.BUTTON_HOVER_TINT) end
+    local f = gfx.font(size)
+    love.graphics.setFont(f)
+    gfx.color(textColor or COLOR.TEXT, alpha)
+    local _, lines = f:getWrap(label, rect.w)
+    love.graphics.printf(label, rect.x, rect.y + (rect.h - #lines * f:getHeight()) / 2, rect.w, "center")
+    return rect
+end
+
+function Scene:drawButtons()
+    local B = E.BUTTONS
+    local mx, my = self.mx, self.my
+    drawButton(B.REMOVE, "Remove\nSelected", COLOR.REMOVE, self.selectedDeckCard ~= nil, mx, my, B.SMALL_FONT, COLOR.REMOVE_TEXT)
+    drawButton(B.ADD, "Add\nSelected", COLOR.ADD, self.selectedCard ~= nil, mx, my, B.SMALL_FONT)
+    drawButton(B.SAVE, "Save Deck", COLOR.ACCENT, true, mx, my, B.BIG_FONT)
+
+    local n = B.NAME
+    self.nameRect = n
+    fillRect(COLOR.BACKGROUND, n.x, n.y, n.w, n.h, E.NAME_RADIUS)
+    borderRect(COLOR.ACCENT, n.x, n.y, n.w, n.h, E.NAME_RADIUS, E.NAME_BORDER)
+    if self.deckName == "" and not self.nameFocused then
+        drawFieldText("Deck name", "", n, B.BIG_FONT, COLOR.PLACEHOLDER, "center")
+    else
+        drawFieldText(self.deckName, caretOn(self.nameFocused), n, B.BIG_FONT, COLOR.TEXT, "center")
+    end
+
+    local b = B.BACK
+    drawButton(b, "Back", COLOR.PANEL, true, mx, my, b.FONT)
+end
+
+function Scene:drawInfoBlock()
+    local I = E.INFO
+    local card = self:previewCard()
+    if card then
+        love.graphics.setFont(gfx.font(I.FONT))
+        gfx.color(COLOR.TEXT)
+        love.graphics.printf(table.concat(infoLines(card), "\n"), I.X, I.Y, I.W, "left")
+    end
+    if self.status ~= "" and love.timer.getTime() - self.statusTime < E.STATUS_SECONDS then
+        love.graphics.setFont(gfx.font(I.STATUS_FONT))
+        gfx.color(COLOR.STATUS_TEXT)
+        love.graphics.printf(self.status, I.STATUS_X, I.STATUS_Y, I.STATUS_W, "left")
+    end
+end
+
+----------------------------------------------------------------------------------------------
+-- Editor: Main / Extra / Side Deck (right)
+----------------------------------------------------------------------------------------------
+
+function Scene:drawSection(cfg)
+    local R = E.RIGHT
+    fillRect(COLOR.PANEL, R.X, cfg.y, R.W, cfg.h, R.RADIUS)
+    fillRect(COLOR.BACKGROUND, R.X + R.BORDER, cfg.y + R.BORDER, R.W - R.BORDER * 2, cfg.h - R.BORDER * 2, R.RADIUS - R.BORDER / 2)
+
+    local cards = self.selectedDeck[cfg.id]
+    local scroll = self.sectionScroll[cfg.id]
+    local cols = E.DECK_COLUMNS
+    gfx.pushClip(R.X + R.BORDER, cfg.y + R.BORDER, R.W - R.BORDER * 2, cfg.h - R.BORDER * 2)
+    local first = scroll * cols + 1
+    local last = math.min(#cards, (scroll + cfg.rows) * cols)
+    local selected = self.selectedDeckCard
+    for i = first, last do
+        local slot = i - first
+        local row, col = math.floor(slot / cols), slot % cols
+        -- a last, partly filled row is centred under the full ones
+        local inRow = math.min(cols, #cards - (first - 1) - row * cols)
+        local offset = (E.CENTER_PARTIAL_ROWS and inRow < cols) and (cols - inRow) * R.PITCH_X / 2 or 0
+        local rect = {
+            x = R.CARDS_X + offset + col * R.PITCH_X, y = cfg.y + R.CARDS_DY + row * R.PITCH_Y,
+            w = R.CARD_W, h = R.CARD_H, section = cfg.id, index = i,
+        }
+        gfx.drawFace(cards[i], rect.x, rect.y, rect.w, rect.h)
+        if selected and selected.section == cfg.id and selected.index == i then
+            borderRect(COLOR.SELECTED_FRAME, rect.x - R.FRAME_MARGIN, rect.y - R.FRAME_MARGIN,
+                rect.w + R.FRAME_MARGIN * 2, rect.h + R.FRAME_MARGIN * 2, 0, R.FRAME_WIDTH)
+        end
+        self.deckRects[#self.deckRects + 1] = rect
+    end
+    gfx.popClip()
+
+    -- more cards than rows: a thin scroll bar on the right edge
+    local totalRows = math.ceil(#cards / cols)
+    if totalRows > cfg.rows then
+        local trackH = cfg.h - R.BORDER * 2 - R.SCROLL_INSET * 2
+        local thumbH = math.max(R.SCROLL_MIN, trackH * cfg.rows / totalRows)
+        local thumbY = cfg.y + R.BORDER + R.SCROLL_INSET + (trackH - thumbH) * (scroll / (totalRows - cfg.rows))
+        fillRect(COLOR.SCROLLBAR, R.X + R.W - R.BORDER - R.SCROLL_W - R.SCROLL_RIGHT, thumbY, R.SCROLL_W, thumbH, R.SCROLL_W / 2)
+    end
+
+    outlinedText(cfg.label, R.TITLE_X, cfg.y + R.TITLE_DY, gfx.font(E.TITLE_FONT), R.W)
+    love.graphics.setFont(gfx.font(R.COUNT_FONT))
+    gfx.color(#cards > cfg.max and COLOR.OVER_LIMIT or COLOR.COUNT_TEXT)
+    love.graphics.printf(("%d/%d"):format(#cards, cfg.max), R.X, cfg.y + R.COUNT_DY, R.W - R.COUNT_RIGHT, "right")
 end
 
 function Scene:drawEditor()
-    love.graphics.setFont(gfx.font(42))
-    love.graphics.setColor(1, 0.9, 0.5)
-    love.graphics.printf("Deck Editor", 0, 35, gfx.W, "center")
-
-    self:drawSearchPanel()
-    self:drawDeckPanel()
-    self:drawPreview()
-
-    love.graphics.setFont(gfx.font(17))
-    love.graphics.setColor(0.75, 0.82, 0.95)
-    love.graphics.print("Deck name:", 40, 910)
-
-    self.nameRect = { x = 155, y = 900, w = 470, h = 48 }
-    love.graphics.setColor(0.10, 0.11, 0.16)
-    love.graphics.rectangle("fill", self.nameRect.x, self.nameRect.y, self.nameRect.w, self.nameRect.h, 5, 5)
-    love.graphics.setColor(0.35, 0.55, 0.9)
-    love.graphics.rectangle("line", self.nameRect.x, self.nameRect.y, self.nameRect.w, self.nameRect.h, 5, 5)
-    love.graphics.setFont(gfx.font(20))
-    love.graphics.setColor(1, 1, 1)
-    local caret = (self.nameFocused and love.timer.getTime() % 1 < 0.5) and "|" or ""
-    love.graphics.print(self.deckName .. caret, self.nameRect.x + 10, self.nameRect.y + 11)
-
-    self.saveRect = gfx.button("Save Deck", 650, 900, 210, 54, true, self.mx, self.my, 21)
-    self.editorBackRect = gfx.button("Back to Decks", 1640, 965, 240, 58, true, self.mx, self.my, 20)
-
-    if self.status ~= "" and love.timer.getTime() - self.statusTime < 5 then
-        love.graphics.setFont(gfx.font(17))
-        love.graphics.setColor(0.85, 0.9, 1)
-        love.graphics.printf(self.status, 850, 915, 650, "center")
+    -- which card is the mouse over? (rects are from the previous frame)
+    self.hoverCard = nil
+    for _, rect in ipairs(self.dbRects) do
+        if gfx.inside(rect, self.mx, self.my) then self.hoverCard = rect.card end
     end
+    for _, rect in ipairs(self.deckRects) do
+        if gfx.inside(rect, self.mx, self.my) then
+            -- the deck may have changed since these rects were made (a card was just removed), so check the slot
+            local code = self.selectedDeck[rect.section][rect.index]
+            self.hoverCard = code and db.getCard(code) or nil
+        end
+    end
+
+    self.deckRects = {}
+    self:drawPreview()
+    self:drawDatabase()
+    self:drawSearch()
+    self:drawButtons()
+    for _, cfg in ipairs(E.SECTIONS) do self:drawSection(cfg) end
+    self:drawInfoBlock()
 end
 
 function Scene:draw()
     gfx.beginFrame()
-    love.graphics.clear(0.04, 0.05, 0.08)
+    gfx.clear(self.view == "select" and K.COLOR.BACKGROUND or COLOR.BACKGROUND)
 
     if self.view == "select" then
         self:drawSelection()
@@ -482,8 +679,38 @@ function Scene:draw()
     gfx.endFrame()
 end
 
+----------------------------------------------------------------------------------------------
+-- Input
+----------------------------------------------------------------------------------------------
+
+function Scene:setDbScrollFromThumb(my)
+    local track, thumb = self:dbScrollbar()
+    if not thumb then return end
+    local range = track.h - thumb.h
+    if range <= 0 then return end
+    local top = my - (self.dragging and self.dragging.offset or thumb.h / 2) - track.y
+    self.dbScroll = math.max(0, math.min(self:dbMaxScroll(), top / range * self:dbMaxScroll()))
+end
+
 function Scene:mousemoved(x, y)
     self.mx, self.my = gfx.toVirtual(x, y)
+    if self.dragging then
+        if love.mouse.isDown(1) then
+            self:setDbScrollFromThumb(self.my)
+        else
+            self.dragging = nil
+        end
+    end
+end
+
+function Scene:mousereleased()
+    self.dragging = nil
+end
+
+function Scene:cardRectAt(list, x, y)
+    for _, rect in ipairs(list or {}) do
+        if gfx.inside(rect, x, y) then return rect end
+    end
 end
 
 function Scene:mousepressed(px, py, button)
@@ -495,24 +722,20 @@ function Scene:mousepressed(px, py, button)
     if button == 2 then
         if self.view ~= "editor" then return end
 
-        -- Right-click a database card to add it
-        for _, row in ipairs(self.resultRows or {}) do
-            if gfx.inside(row, x, y) then
-                self.selectedCard = row.card
-                self:addSelectedCard()
-                return
-            end
+        -- Right-click a database card to add it (Shift: to the Side Deck)
+        local rect = self:cardRectAt(self.dbRects, x, y)
+        if rect then
+            self.selectedCard = rect.card
+            self:addCard(rect.card, shiftDown())
+            return
         end
 
         -- Right-click a deck card to remove it
-        for _, row in ipairs(self.deckRows or {}) do
-            if gfx.inside(row, x, y) then
-                self.selectedDeckCard = row.index
-                self:removeSelectedCard()
-                return
-            end
+        rect = self:cardRectAt(self.deckRects, x, y)
+        if rect then
+            self.selectedDeckCard = { section = rect.section, index = rect.index }
+            self:removeSelectedCard()
         end
-
         return
     end
 
@@ -534,71 +757,86 @@ function Scene:mousepressed(px, py, button)
         return
     end
 
-    if self.editorBackRect and gfx.inside(self.editorBackRect, x, y) then
+    local B = E.BUTTONS
+    if gfx.inside(B.BACK, x, y) then
         self:backToSelection()
         return
     end
-    if self.saveRect and gfx.inside(self.saveRect, x, y) then
+    if gfx.inside(B.SAVE, x, y) then
         self:saveDeck()
         return
     end
-    if self.nameRect and gfx.inside(self.nameRect, x, y) then
-        self.nameFocused = true
-        self.searchFocused = false
-        return
-    end
-    self.nameFocused = false
-
-    if self.searchRect and gfx.inside(self.searchRect, x, y) then
-        self.searchFocused = true
-        return
-    end
-    self.searchFocused = false
-
-    for _, rect in ipairs(self.sectionRects or {}) do
-        if gfx.inside(rect, x, y) then
-            self.activeSection = rect.id
-            self.selectedDeckCard = nil
-            self.deckScroll = 0
-            return
-        end
-    end
-    for _, row in ipairs(self.resultRows or {}) do
-        if gfx.inside(row, x, y) then
-            self.selectedCard = row.card
-            return
-        end
-    end
-    for _, row in ipairs(self.deckRows or {}) do
-        if gfx.inside(row, x, y) then
-            self.selectedDeckCard = row.index
-            local code = self:currentSection()[row.index]
-            self.selectedCard = code and db.getCard(code) or nil
-            return
-        end
-    end
-    if self.removeRect and gfx.inside(self.removeRect, x, y) then
+    if gfx.inside(B.REMOVE, x, y) then
         self:removeSelectedCard()
         return
     end
-    if self.addRect and gfx.inside(self.addRect, x, y) then
-        self:addSelectedCard()
+    if gfx.inside(B.ADD, x, y) then
+        if self.selectedCard then self:addCard(self.selectedCard, shiftDown()) end
+        return
+    end
+
+    -- text fields
+    self.nameFocused = gfx.inside(B.NAME, x, y)
+    self.searchFocused = gfx.inside(E.SEARCH.RECT, x, y)
+    if self.nameFocused or self.searchFocused then return end
+
+    if self.checkRect and gfx.inside(self.checkRect, x, y) then
+        self.includeText = not self.includeText
+        self:refreshSearch()
+        return
+    end
+
+    -- database scroll bar
+    if self.scrollTrack and self.scrollThumb and gfx.inside({
+        x = self.scrollTrack.x - E.DB.SCROLLBAR_GRAB, y = self.scrollTrack.y,
+        w = self.scrollTrack.w + E.DB.SCROLLBAR_GRAB * 2, h = self.scrollTrack.h,
+    }, x, y) then
+        local thumb = self.scrollThumb
+        if y >= thumb.y and y <= thumb.y + thumb.h then
+            self.dragging = { offset = y - thumb.y }
+        else
+            self.dragging = { offset = thumb.h / 2 }
+            self:setDbScrollFromThumb(y)
+        end
+        return
+    end
+
+    local rect = self:cardRectAt(self.dbRects, x, y)
+    if rect then
+        local now = love.timer.getTime()
+        local again = self.lastClick and self.lastClick.code == rect.card.code and now - self.lastClick.time < E.DOUBLE_CLICK_SECONDS
+        self.selectedCard = rect.card
+        if again then
+            self:addCard(rect.card, shiftDown())
+            self.lastClick = nil
+        else
+            self.lastClick = { code = rect.card.code, time = now }
+        end
+        return
+    end
+
+    rect = self:cardRectAt(self.deckRects, x, y)
+    if rect then
+        self.selectedDeckCard = { section = rect.section, index = rect.index }
+        local code = self.selectedDeck[rect.section][rect.index]
+        self.selectedCard = code and db.getCard(code) or nil
     end
 end
 
 function Scene:wheelmoved(_, y)
     if self.view ~= "editor" then return end
     local mx, my = gfx.toVirtual(love.mouse.getPosition())
-    if mx >= 35 and mx <= 605 and my >= 310 and my <= 850 then
-        self.searchScroll = math.max(0, math.min(
-            math.max(0, #self.searchResults - 11),
-            self.searchScroll - y * 3
-        ))
-    elseif mx >= 625 and mx <= 1335 and my >= 310 and my <= 835 then
-        self.deckScroll = math.max(0, math.min(
-            math.max(0, #self:currentSection() - 11),
-            self.deckScroll - y * 3
-        ))
+    local D = E.DB
+    if mx >= D.PANEL_X and mx <= D.PANEL_X + D.PANEL_W and my >= D.PANEL_Y and my <= D.PANEL_Y + D.PANEL_H then
+        self.dbScroll = math.max(0, math.min(self:dbMaxScroll(), self.dbScroll - y * D.SCROLL_STEP))
+        return
+    end
+    for _, cfg in ipairs(E.SECTIONS) do
+        if mx >= E.RIGHT.X and mx <= E.RIGHT.X + E.RIGHT.W and my >= cfg.y and my <= cfg.y + cfg.h then
+            self.sectionScroll[cfg.id] = self.sectionScroll[cfg.id] - y
+            self:clampSectionScroll(cfg.id)
+            return
+        end
     end
 end
 
@@ -608,7 +846,7 @@ function Scene:textinput(t)
     if self.searchFocused then
         self.searchText = self.searchText .. t
         self:refreshSearch()
-    elseif self.nameFocused then
+    elseif self.nameFocused and #self.deckName < E.NAME_MAX_LENGTH then
         self.deckName = self.deckName .. t
     end
 end
@@ -640,6 +878,8 @@ function Scene:keypressed(key)
     elseif key == "tab" then
         self.searchFocused = not self.searchFocused
         self.nameFocused = false
+    elseif key == "delete" then
+        self:removeSelectedCard()
     end
 end
 

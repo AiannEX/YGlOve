@@ -5,13 +5,16 @@
 local db = require("src.engine.db")
 local ydk = require("src.engine.ydk")
 local gfx = require("src.ui.gfx")
+local K = require("src.engine.luaconstants")
 local Session = require("src.game.session")
 
 local Scene = {}
 Scene.__index = Scene
 
-local ROW_H = 60
-local CONFIG_FILE = "network.cfg"
+local S = K.DECKSELECT
+local NET = K.NET
+local ROW_H = S.ROW_H
+local CONFIG_FILE = NET.CONFIG_FILE
 
 local function loadDecks()
     local decks = {}
@@ -35,7 +38,7 @@ end
 
 -- Remembers the last address and port between runs.
 local function loadConfig()
-    local config = { address = "127.0.0.1", port = "7911" }
+    local config = { address = NET.DEFAULT_ADDRESS, port = tostring(NET.JOIN_PORT) }
     local contents = love.filesystem.read(CONFIG_FILE)
     if contents then
         config.address = contents:match("address=([^\r\n]+)") or config.address
@@ -62,10 +65,10 @@ function Scene.new(switch, mode)
 
     local config = loadConfig()
     self.fields = {}
-    if self.mode == "join" then self.fields[#self.fields + 1] = { id = "address", label = "Host address", value = config.address, filter = "[%w%.%-:]" } end
+    if self.mode == "join" then self.fields[#self.fields + 1] = { id = "address", label = "Host address", value = config.address, filter = NET.ADDRESS_FILTER } end
     if self.networked then
-        local hostDefault, joinDefault = "9955", "7911"
-        local defaultPort = self.mode == "host" and "9955" or "7911"
+        local hostDefault, joinDefault = tostring(NET.HOST_PORT), tostring(NET.JOIN_PORT)
+        local defaultPort = self.mode == "host" and hostDefault or joinDefault
         local savedPort = config.port
 
         -- Don't prefill the field if the saved port is the default.
@@ -78,7 +81,7 @@ function Scene.new(switch, mode)
             label = "Port",
             value = savedPort,
             filter = "%d",
-            max = 5
+            max = NET.PORT_MAX_DIGITS
         }
     end
     self.focus = self.fields[1]
@@ -111,94 +114,97 @@ local TITLES = { ["local"] = "Local duel (hotseat)", host = "Host a game", join 
 local ACTIONS = { ["local"] = "Start Duel", host = "Host", join = "Connect" }
 
 function Scene:drawDeckList(player, x, title)
-    gfx.panel(x, 195, 660, 690, 0.9)
-    love.graphics.setFont(gfx.font(30))
-    love.graphics.setColor(1, 0.9, 0.6)
-    love.graphics.print(title, x + 24, 210)
+    local L = S.LIST
+    gfx.panel(x, S.PANEL_Y, L.W, L.H, S.PANEL_ALPHA)
+    love.graphics.setFont(gfx.font(S.HEADING_FONT))
+    gfx.color(K.COLOR.HEADING)
+    love.graphics.print(title, x + S.HEADING_X, S.HEADING_Y)
     for i, deck in ipairs(self.decks) do
-        local rect = { x = x + 18, y = 264 + (i - 1) * ROW_H, w = 624, h = ROW_H - 6, player = player, index = i }
-        if rect.y + rect.h > 870 then break end
+        local rect = { x = x + L.ROW_X, y = L.ROW_Y + (i - 1) * ROW_H, w = L.ROW_W, h = ROW_H - L.ROW_GAP, player = player, index = i }
+        if rect.y + rect.h > L.BOTTOM then break end
         local chosen = self.selected[player] == i
         local hovered = gfx.inside(rect, self.mx, self.my)
-        love.graphics.setColor(chosen and 0.22 or (hovered and 0.17 or 0.12), chosen and 0.38 or 0.19, chosen and 0.62 or 0.28)
-        love.graphics.rectangle("fill", rect.x, rect.y, rect.w, rect.h, 8, 8)
-        love.graphics.setFont(gfx.font(22))
-        love.graphics.setColor(1, 1, 1)
-        love.graphics.print(deck.name, rect.x + 15, rect.y + 12)
-        love.graphics.setFont(gfx.font(18))
-        love.graphics.setColor(0.7, 0.8, 0.95)
-        love.graphics.printf(("%d main / %d extra"):format(#deck.main, #deck.extra), rect.x, rect.y + 15, rect.w - 15, "right")
+        gfx.color(chosen and K.COLOR.ROW_SELECTED or (hovered and K.COLOR.ROW_HOVER or K.COLOR.ROW))
+        love.graphics.rectangle("fill", rect.x, rect.y, rect.w, rect.h, L.ROW_RADIUS, L.ROW_RADIUS)
+        love.graphics.setFont(gfx.font(L.NAME_FONT))
+        gfx.color(K.COLOR.TEXT)
+        love.graphics.print(deck.name, rect.x + L.TEXT_X, rect.y + L.NAME_Y)
+        love.graphics.setFont(gfx.font(L.INFO_FONT))
+        gfx.color(K.COLOR.TEXT_DIM)
+        love.graphics.printf(("%d main / %d extra"):format(#deck.main, #deck.extra), rect.x, rect.y + L.INFO_Y, rect.w - L.TEXT_X, "right")
         if deck.missing > 0 then
-            love.graphics.setColor(1, 0.55, 0.4)
-            love.graphics.print(("%d not in database"):format(deck.missing), rect.x + 260, rect.y + 15)
+            gfx.color(K.COLOR.WARNING)
+            love.graphics.print(("%d not in database"):format(deck.missing), rect.x + L.MISSING_X, rect.y + L.INFO_Y)
         end
         self.rows[#self.rows + 1] = rect
     end
 end
 
 function Scene:drawFields(x)
-    gfx.panel(x, 195, 660, 360, 0.9)
-    love.graphics.setFont(gfx.font(30))
-    love.graphics.setColor(1, 0.9, 0.6)
-    love.graphics.print("Connection", x + 24, 210)
+    local F = S.FIELDS
+    gfx.panel(x, S.PANEL_Y, F.PANEL_W, F.PANEL_H, S.PANEL_ALPHA)
+    love.graphics.setFont(gfx.font(S.HEADING_FONT))
+    gfx.color(K.COLOR.HEADING)
+    love.graphics.print("Connection", x + S.HEADING_X, S.HEADING_Y)
     for i, f in ipairs(self.fields) do
-        local rect = { x = x + 24, y = 300 + (i - 1) * 96, w = 612, h = 51, field = f }
-        love.graphics.setFont(gfx.font(20))
-        love.graphics.setColor(0.75, 0.8, 0.95)
-        love.graphics.print(f.label, rect.x, rect.y - 30)
-        love.graphics.setColor(0.10, 0.11, 0.16)
-        love.graphics.rectangle("fill", rect.x, rect.y, rect.w, rect.h, 6, 6)
-        love.graphics.setColor(self.focus == f and 0.5 or 0.3, self.focus == f and 0.65 or 0.35, self.focus == f and 1 or 0.5)
-        love.graphics.rectangle("line", rect.x, rect.y, rect.w, rect.h, 6, 6)
-        love.graphics.setFont(gfx.font(24))
-        love.graphics.setColor(1, 1, 1)
-        local caret = (self.focus == f and love.timer.getTime() % 1 < 0.5) and "|" or ""
-        love.graphics.print(f.value .. caret, rect.x + 12, rect.y + 10)
+        local rect = { x = x + F.PAD, y = F.Y + (i - 1) * F.PITCH, w = F.W, h = F.H, field = f }
+        love.graphics.setFont(gfx.font(F.LABEL_FONT))
+        gfx.color(K.COLOR.TEXT_DIM)
+        love.graphics.print(f.label, rect.x, rect.y - F.LABEL_OFFSET)
+        gfx.color(K.COLOR.INPUT_FILL)
+        love.graphics.rectangle("fill", rect.x, rect.y, rect.w, rect.h, F.RADIUS, F.RADIUS)
+        gfx.color(self.focus == f and K.COLOR.INPUT_BORDER_FOCUS or K.COLOR.INPUT_BORDER_IDLE)
+        love.graphics.rectangle("line", rect.x, rect.y, rect.w, rect.h, F.RADIUS, F.RADIUS)
+        love.graphics.setFont(gfx.font(F.VALUE_FONT))
+        gfx.color(K.COLOR.TEXT)
+        local caret = (self.focus == f and love.timer.getTime() % 1 < K.UI.CARET_ON) and "|" or ""
+        love.graphics.print(f.value .. caret, rect.x + F.TEXT_X, rect.y + F.TEXT_Y)
         self.fieldRects[#self.fieldRects + 1] = rect
     end
-    love.graphics.setFont(gfx.font(18))
-    love.graphics.setColor(0.6, 0.65, 0.8)
+    love.graphics.setFont(gfx.font(F.NOTE_FONT))
+    gfx.color(K.COLOR.TEXT_MUTED)
     local note = self.mode == "host"
         and "The other player connects to your IP address and this port.\nOn Windows, allow LOVE through the firewall when asked."
         or "Ask the host for their IP address and port."
-    local noteY = 300 + (#self.fields * 96) + 12
-    love.graphics.printf(note, x + 24, noteY, 612, "left")
+    local noteY = F.Y + (#self.fields * F.PITCH) + F.NOTE_GAP
+    love.graphics.printf(note, x + F.PAD, noteY, F.W, "left")
 end
 
 function Scene:draw()
     gfx.beginFrame()
-    love.graphics.clear(0.04, 0.05, 0.08)
+    gfx.clear()
 
-    love.graphics.setFont(gfx.font(51))
-    love.graphics.setColor(1, 0.9, 0.5)
-    love.graphics.printf(TITLES[self.mode] or "error", 0, 54, gfx.W, "center")
-    love.graphics.setFont(gfx.font(22))
-    love.graphics.setColor(0.7, 0.75, 0.9)
-    love.graphics.printf(self.networked and "Choose your deck" or "Choose a deck for each player", 0, 126, gfx.W, "center")
+    love.graphics.setFont(gfx.font(S.TITLE_FONT))
+    gfx.color(K.COLOR.TITLE)
+    love.graphics.printf(TITLES[self.mode] or "error", 0, S.TITLE_Y, gfx.W, "center")
+    love.graphics.setFont(gfx.font(S.SUBTITLE_FONT))
+    gfx.color(K.COLOR.SUBTITLE)
+    love.graphics.printf(self.networked and "Choose your deck" or "Choose a deck for each player", 0, S.SUBTITLE_Y, gfx.W, "center")
 
     self.rows, self.fieldRects = {}, {}
     if #self.decks == 0 then
-        love.graphics.setFont(gfx.font(24))
-        love.graphics.setColor(1, 0.6, 0.5)
-        love.graphics.printf("No decks found. Put .ydk files in the decks/ folder and restart.", 0, 450, gfx.W, "center")
+        love.graphics.setFont(gfx.font(S.EMPTY_FONT))
+        gfx.color(K.COLOR.ERROR)
+        love.graphics.printf("No decks found. Put .ydk files in the decks/ folder and restart.", 0, S.EMPTY_Y, gfx.W, "center")
     end
 
     if self.networked then
-        self:drawDeckList(1, 240, "Your deck")
-        self:drawFields(1020)
+        self:drawDeckList(1, S.LEFT_X, "Your deck")
+        self:drawFields(S.RIGHT_X)
     else
-        self:drawDeckList(1, 240, "Player 1")
-        self:drawDeckList(2, 1020, "Player 2")
+        self:drawDeckList(1, S.LEFT_X, "Player 1")
+        self:drawDeckList(2, S.RIGHT_X, "Player 2")
     end
 
     local problem = self:problem()
     self.startEnabled = problem == nil
-    self.startRect = gfx.button(ACTIONS[self.mode], gfx.W / 2 - 165, 930, 330, 72, self.startEnabled, self.mx, self.my, 30)
-    self.backRect = gfx.button("Back", 45, 990, 150, 54, true, self.mx, self.my, 22)
+    self.startRect = gfx.button(ACTIONS[self.mode], gfx.W / 2 - S.START_W / 2, S.START_Y, S.START_W, S.START_H,
+        self.startEnabled, self.mx, self.my, S.START_FONT)
+    self.backRect = gfx.button("Back", S.BACK.X, S.BACK.Y, S.BACK.W, S.BACK.H, true, self.mx, self.my, S.BACK.FONT)
     if problem then
-        love.graphics.setFont(gfx.font(20))
-        love.graphics.setColor(1, 0.6, 0.5)
-        love.graphics.printf(problem, 0, 1015, gfx.W, "center")
+        love.graphics.setFont(gfx.font(S.PROBLEM_FONT))
+        gfx.color(K.COLOR.ERROR)
+        love.graphics.printf(problem, 0, S.PROBLEM_Y, gfx.W, "center")
     end
     gfx.endFrame()
 end
@@ -218,7 +224,7 @@ function Scene:start()
     local port = tonumber(portValue)
 
     if not port then
-        port = self.mode == "host" and 9955 or 7911
+        port = self.mode == "host" and NET.HOST_PORT or NET.JOIN_PORT
     end
 
     saveConfig(address ~= "" and address or loadConfig().address, tostring(port))
@@ -244,7 +250,7 @@ end
 function Scene:textinput(t)
     local f = self.focus
     if not f then return end
-    if t:match("^" .. f.filter .. "$") and #f.value < (f.max or 64) then f.value = f.value .. t end
+    if t:match("^" .. f.filter .. "$") and #f.value < (f.max or NET.FIELD_MAX_LENGTH) then f.value = f.value .. t end
 end
 
 function Scene:keypressed(key)
