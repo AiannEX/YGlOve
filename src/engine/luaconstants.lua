@@ -363,6 +363,7 @@ K.DECKSELECT = {
 K.DECKEDIT = {
     NEW_DECK_NAME = "New Deck",
     SEARCH_LIMIT = 500,
+    FILTER_SCAN_LIMIT = 10000, -- with "hide cards with no image", this many database matches are checked for a picture
     NAME_MAX_LENGTH = 40,
     STATUS_SECONDS = 5,
     DOUBLE_CLICK_SECONDS = 0.35,
@@ -394,10 +395,11 @@ K.DECKEDIT = {
 
     SEARCH = {
         RECT = { x = 540, y = 727, w = 685, h = 66 }, RADIUS = 12, BORDER = 3, FONT = K.FONT.LP,
-        LABEL_FONT = K.FONT.LG, LABEL_X = 540, LABEL_Y = 797,
-        -- the box sits right after the label; clicking the label or the box toggles it
-        CHECKBOX = { y = 796, w = 22, h = 22, radius = 3, border = 2, gap = 2, label_gap = 10 },
-        CHECK_HIT_Y = 794, CHECK_HIT_H = 28,
+        -- check boxes under the search box, one per row; each box sits right after its label,
+        -- and clicking the label or the box toggles it
+        LABEL_FONT = K.FONT.LG, LABEL_X = 540, FIRST_LABEL_Y = 797, ROW_PITCH = 30,
+        CHECKBOX = { w = 22, h = 22, dy = -1, radius = 3, border = 2, gap = 2, label_gap = 10 },
+        CHECK_HIT_DY = -3, CHECK_HIT_H = 28,
     },
 
     BUTTONS = {
@@ -411,7 +413,7 @@ K.DECKEDIT = {
 
     INFO = {
         X = 534, Y = 928, W = 420, FONT = K.FONT.MD,
-        STATUS_X = 540, STATUS_Y = 832, STATUS_W = 420, STATUS_FONT = K.FONT.LG,
+        STATUS_X = 540, STATUS_Y = 884, STATUS_W = 420, STATUS_FONT = K.FONT.LG,
     },
 
     -- Main / Extra / Side Deck panels on the right

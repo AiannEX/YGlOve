@@ -77,6 +77,12 @@ local function shiftDown()
     return love.keyboard.isDown("lshift", "rshift")
 end
 
+-- The check boxes under the search box: label and the Scene field each one toggles.
+local CHECK_OPTIONS = {
+    { label = "INCLUDE TEXT SEARCH", key = "includeText" },
+    { label = "HIDE CARDS WITH NO IMAGE", key = "hideNoImage" },
+}
+
 local function sectionConfig(id)
     for _, section in ipairs(E.SECTIONS) do
         if section.id == id then return section end
@@ -164,7 +170,8 @@ function Scene.new(switch, mode)
         selectedCard = nil,        -- card picked in the database (or clicked in a deck): what Add Selected adds
         selectedDeckCard = nil,    -- { section = "main"|"extra"|"side", index = n }: what Remove Selected removes
         searchText = "",
-        includeText = false,
+        includeText = false,       -- "include text search": also match the effect text
+        hideNoImage = false,       -- "hide cards with no image"
         searchResults = {},
         dbScroll = 0,              -- pixels
         sectionScroll = { main = 0, extra = 0, side = 0 }, -- rows
@@ -188,7 +195,20 @@ function Scene:setStatus(message)
 end
 
 function Scene:refreshSearch()
-    self.searchResults = db.searchByName(self.searchText or "", E.SEARCH_LIMIT, self.includeText)
+    if self.hideNoImage then
+        -- pictures are not in the database, so look through more matches and keep the ones that have art
+        local found = db.searchByName(self.searchText or "", E.FILTER_SCAN_LIMIT, self.includeText)
+        local results = {}
+        for _, card in ipairs(found) do
+            if gfx.hasImage(card.code) then
+                results[#results + 1] = card
+                if #results >= E.SEARCH_LIMIT then break end
+            end
+        end
+        self.searchResults = results
+    else
+        self.searchResults = db.searchByName(self.searchText or "", E.SEARCH_LIMIT, self.includeText)
+    end
     self.dbScroll = 0
 end
 
@@ -312,7 +332,7 @@ function Scene:saveDeck()
     self.selectedDeck.path = path
     self.selectedDeck.name = deckNameFromPath(path)
     self.deckName = self.selectedDeck.name
-    self:setStatus("Saved to ./decks/" .. name .. ".ydk") --.. where)
+    self:setStatus("Saved to " .. where)
     self.decks = loadDecks()
     for _, deck in ipairs(self.decks) do
         if deck.path == path then
@@ -527,20 +547,24 @@ function Scene:drawSearch()
         drawFieldText(self.searchText, caretOn(self.searchFocused), r, S.FONT, COLOR.TEXT)
     end
 
-    -- "include text search" checkbox
+    -- check boxes under the search box
     local c = S.CHECKBOX
-    local label = "INCLUDE TEXT SEARCH"
     local labelFont = gfx.font(S.LABEL_FONT)
     love.graphics.setFont(labelFont)
-    gfx.color(COLOR.TEXT)
-    love.graphics.print(label, S.LABEL_X, S.LABEL_Y)
-    local boxX = S.LABEL_X + labelFont:getWidth(label) + c.label_gap
-    borderRect(COLOR.TEXT, boxX, c.y, c.w, c.h, c.radius, c.border)
-    if self.includeText then
-        local inset = c.border + c.gap
-        fillRect(COLOR.ACCENT, boxX + inset, c.y + inset, c.w - inset * 2, c.h - inset * 2, c.radius)
+    self.checkRects = {}
+    for i, option in ipairs(CHECK_OPTIONS) do
+        local labelY = S.FIRST_LABEL_Y + (i - 1) * S.ROW_PITCH
+        gfx.color(COLOR.TEXT)
+        love.graphics.print(option.label, S.LABEL_X, labelY)
+        local boxX = S.LABEL_X + labelFont:getWidth(option.label) + c.label_gap
+        local boxY = labelY + c.dy
+        borderRect(COLOR.TEXT, boxX, boxY, c.w, c.h, c.radius, c.border)
+        if self[option.key] then
+            local inset = c.border + c.gap
+            fillRect(COLOR.ACCENT, boxX + inset, boxY + inset, c.w - inset * 2, c.h - inset * 2, c.radius)
+        end
+        self.checkRects[i] = { x = S.LABEL_X, y = labelY + S.CHECK_HIT_DY, w = boxX + c.w - S.LABEL_X, h = S.CHECK_HIT_H, key = option.key }
     end
-    self.checkRect = { x = S.LABEL_X, y = S.CHECK_HIT_Y, w = boxX + c.w - S.LABEL_X, h = S.CHECK_HIT_H }
 end
 
 -- Rounded button with centred (possibly two-line) text.
@@ -780,10 +804,12 @@ function Scene:mousepressed(px, py, button)
     self.searchFocused = gfx.inside(E.SEARCH.RECT, x, y)
     if self.nameFocused or self.searchFocused then return end
 
-    if self.checkRect and gfx.inside(self.checkRect, x, y) then
-        self.includeText = not self.includeText
-        self:refreshSearch()
-        return
+    for _, rect in ipairs(self.checkRects or {}) do
+        if gfx.inside(rect, x, y) then
+            self[rect.key] = not self[rect.key]
+            self:refreshSearch()
+            return
+        end
     end
 
     -- database scroll bar

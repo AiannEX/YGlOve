@@ -166,6 +166,12 @@ local function loadImage(path)
     return image
 end
 
+-- True when a picture file exists for the code (does not load it).
+function gfx.hasImage(code)
+    if not picIndex then indexPics() end
+    return picIndex[tostring(code)] ~= nil
+end
+
 -- Returns the card image for a code, or nil when there is none.
 function gfx.cardImage(code)
     local cached = images[code]
