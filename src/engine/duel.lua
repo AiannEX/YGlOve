@@ -11,6 +11,11 @@ local files = require("src.engine.files")
 
 local ffi, core, paths = native.ffi, native.core, native.paths
 
+---The raw ocgcore duel. Match drives one; scripts rarely need it directly.
+---@class Duel
+---@field handle ffi.cdata* The core's duel pointer
+---@field started boolean
+---@field seed integer[]
 local Duel = {}
 Duel.__index = Duel
 
@@ -183,17 +188,21 @@ local function configurePlayer(target, opts, defaults)
     target.drawCountPerTurn = opts.draw or defaults.draw or 1
 end
 
--- Returns the (major, minor) version of the loaded core.
+--- Returns the (major, minor) version of the loaded core.
+---@return integer major
+---@return integer minor
 function Duel.version()
     local major, minor = ffi.new("int[1]"), ffi.new("int[1]")
     core.OCG_GetVersion(major, minor)
     return major[0], minor[0]
 end
 
--- Options (all optional):
---   seed = {n1, n2, n3, n4} (non-zero), flags = number/cdata (default Constants.DUEL_MODE_MR5),
---   lp, startHand, draw = defaults for both players, team1 / team2 = { lp, startHand, draw },
---   unsafeLibraries = boolean (default false)
+--- Options (all optional):
+---   seed = {n1, n2, n3, n4} (non-zero), flags = number/cdata (default Constants.DUEL_MODE_MR5),
+---   lp, startHand, draw = defaults for both players, team1 / team2 = { lp, startHand, draw },
+---   unsafeLibraries = boolean (default false)
+---@param opts? {seed?: integer[], flags?: any, lp?: integer, startHand?: integer, draw?: integer, team1?: table, team2?: table, unsafeLibraries?: boolean}
+---@return Duel
 function Duel.new(opts)
     opts = opts or {}
 
@@ -238,8 +247,9 @@ function Duel.new(opts)
     return self
 end
 
--- Adds a card. Fields: code, team (0/1, default 0), duelist (default 0), controller (default team),
--- location (default DECK), sequence (default 0), position (default FACEDOWN_DEFENSE).
+--- Adds a card. Fields: code, team (0/1, default 0), duelist (default 0), controller (default team),
+--- location (default DECK), sequence (default 0), position (default FACEDOWN_DEFENSE).
+---@param card {code: integer, team?: PlayerIndex, duelist?: integer, controller?: PlayerIndex, location?: integer, sequence?: integer, position?: integer}
 function Duel:addCard(card)
     local info = ffi.new("OCG_NewCardInfo[1]")
     local team = card.team or 0
@@ -253,9 +263,13 @@ function Duel:addCard(card)
     core.OCG_DuelNewCard(self.handle, info)
 end
 
--- Adds a main deck and extra deck (arrays of card codes) for a player (0 or 1).
--- The core keeps cards in the order they are added, so pass shuffle = true (or call
--- shuffleDeck afterwards) to randomize the main deck with the duel's seeded RNG.
+--- Adds a main deck and extra deck (arrays of card codes) for a player (0 or 1).
+--- The core keeps cards in the order they are added, so pass shuffle = true (or call
+--- shuffleDeck afterwards) to randomize the main deck with the duel's seeded RNG.
+---@param player PlayerIndex
+---@param main integer[]
+---@param extra? integer[]
+---@param shuffle? boolean
 function Duel:addDeck(player, main, extra, shuffle)
     for _, code in ipairs(main or {}) do
         self:addCard({ code = code, team = player, location = Constants.LOCATION.DECK })
@@ -266,14 +280,18 @@ function Duel:addDeck(player, main, extra, shuffle)
     if shuffle then self:shuffleDeck(player) end
 end
 
--- Loads a script from a string. Returns true on success.
+--- Loads a script from a string. Returns true on success.
+---@param name string
+---@param source string
+---@return boolean
 function Duel:loadScript(name, source)
     return core.OCG_LoadScript(self.handle, source, #source, name) ~= 0
 end
 
--- Shuffles a player's main deck using the core's RNG (same as a card effect would).
--- Duel.ShuffleDeck tries to yield, which is only valid inside a running duel; the shuffle itself
--- is already done by then, so that one expected error is swallowed.
+--- Shuffles a player's main deck using the core's RNG (same as a card effect would).
+--- Duel.ShuffleDeck tries to yield, which is only valid inside a running duel; the shuffle itself
+--- is already done by then, so that one expected error is swallowed.
+---@param player PlayerIndex
 function Duel:shuffleDeck(player)
     suppressYieldError = true
     self:loadScript("shuffle.lua", ("Duel.ShuffleDeck(%d)"):format(player))
@@ -287,7 +305,8 @@ function Duel:start()
     self.started = true
 end
 
--- Runs one processing step. Returns a Constants.DUEL_STATUS value.
+--- Runs one processing step. Returns a Constants.DUEL_STATUS value.
+---@return integer status A Constants.DUEL_STATUS value
 function Duel:process()
     return core.OCG_DuelProcess(self.handle)
 end
@@ -300,7 +319,8 @@ function Duel:getRawMessages()
     return ffi.string(buffer, length[0])
 end
 
--- Returns pending messages as an array of { type = number, data = string }.
+--- Returns pending messages as an array of { type = number, data = string }.
+---@return {type: integer, data: string}[]
 function Duel:getMessages()
     local raw = self:getRawMessages()
     local messages, pos = {}, 1
@@ -316,8 +336,10 @@ function Duel:getMessages()
     return messages
 end
 
--- Processes until the core needs a response (or the duel ends).
--- Returns the final status and every message produced along the way.
+--- Processes until the core needs a response (or the duel ends).
+--- Returns the final status and every message produced along the way.
+---@return integer status
+---@return {type: integer, data: string}[] messages
 function Duel:run()
     local all = {}
     while true do
@@ -331,8 +353,9 @@ function Duel:run()
     end
 end
 
--- Sends a response. Accepts an integer (sent as uint32), a string of raw bytes,
--- or an array of byte values.
+--- Sends a response. Accepts an integer (sent as uint32), a string of raw bytes,
+--- or an array of byte values.
+---@param response integer|string|integer[]
 function Duel:setResponse(response)
     local buffer, length
     if type(response) == "number" then
@@ -348,7 +371,10 @@ function Duel:setResponse(response)
     core.OCG_DuelSetResponse(self.handle, buffer, length)
 end
 
--- Number of cards in a location. team: player 0|1; location: location constant (Constants.LOCATION).
+--- Number of cards in a location. team: player 0|1; location: location constant (Constants.LOCATION).
+---@param team PlayerIndex
+---@param location integer
+---@return integer
 function Duel:queryCount(team, location)
     return core.OCG_DuelQueryCount(self.handle, team, location)
 end
@@ -377,13 +403,16 @@ function Duel:query(info)
     return bufferToString(core.OCG_DuelQuery(self.handle, length, queryInfo(info)), length)
 end
 
--- Queries the cards of one location (raw buffer). info: { flags, controller, location, sequence }.
+--- Queries the cards of one location (raw buffer). info: { flags, controller, location, sequence }.
+---@param info {flags: integer, controller: PlayerIndex, location: integer, sequence?: integer}
+---@return string buffer
 function Duel:queryLocation(info)
     local length = ffi.new("uint32_t[1]")
     return bufferToString(core.OCG_DuelQueryLocation(self.handle, length, queryInfo(info)), length)
 end
 
--- Queries the whole field (raw buffer): life points, zones and counts of both players.
+--- Queries the whole field (raw buffer): life points, zones and counts of both players.
+---@return string buffer
 function Duel:queryField()
     local length = ffi.new("uint32_t[1]")
     return bufferToString(core.OCG_DuelQueryField(self.handle, length), length)

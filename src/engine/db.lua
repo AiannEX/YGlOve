@@ -10,6 +10,7 @@ local Card = require("src.engine.card")
 
 local paths = native.paths
 
+---@class CardDatabase
 local db = {}
 
 local databases = {}
@@ -70,7 +71,10 @@ local function buildCard(row)
     return card
 end
 
--- Opens a single .cdb file. Returns true on success, or false and an error message.
+--- Opens a single .cdb file. Returns true on success, or false and an error message.
+---@param path string File path of a .cdb
+---@return boolean ok
+---@return any error
 function db.open(path)
     local ok, result = pcall(sqlite.open, path, { readonly = true })
     if not ok then return false, result end
@@ -79,10 +83,12 @@ function db.open(path)
     return true
 end
 
--- Opens every .cdb in a project-relative directory and all of its subfolders
--- (default: assets/cards). Databases in an update layer (a "delta*" folder) are opened first, so their
--- newer card data (e.g. changed archetype setcodes) wins over the base databases.
--- Returns how many databases were opened.
+--- Opens every .cdb in a project-relative directory and all of its subfolders
+--- (default: assets/cards). Databases in an update layer (a "delta*" folder) are opened first, so their
+--- newer card data (e.g. changed archetype setcodes) wins over the base databases.
+--- Returns how many databases were opened.
+---@param relativeDir? string Default assets/cards
+---@return integer opened
 function db.openDirectory(relativeDir)
     relativeDir = (relativeDir or "assets/cards"):gsub("\\", "/"):gsub("/+$", "")
     local count = 0
@@ -94,18 +100,22 @@ function db.openDirectory(relativeDir)
     return count
 end
 
--- True when at least one card database file is open.
+--- True when at least one card database file is open.
+---@return boolean
 function db.isOpen()
     return #databases > 0
 end
 
--- Number of open card database files.
+--- Number of open card database files.
+---@return integer
 function db.count()
     return #databases
 end
 
--- Returns a Card or nil. Fields: code, alias, type, level, lscale, rscale, attribute, race,
--- attack, defense, link_marker, setcodes (array), name, desc, strings (array of 16), ot, category.
+--- Returns a Card or nil. Fields: code, alias, type, level, lscale, rscale, attribute, race,
+--- attack, defense, link_marker, setcodes (array), name, desc, strings (array of 16), ot, category.
+---@param code integer|nil
+---@return Card|nil
 function db.getCard(code)
     if not code then return nil end
     local card = cache[code]
@@ -124,14 +134,20 @@ function db.getCard(code)
     return nil
 end
 
--- Name of a card, or nil when unknown. code: card code.
+--- Name of a card, or nil when unknown. code: card code.
+---@param code integer
+---@return string|nil
 function db.getName(code)
     local card = db.getCard(code)
     return card and card.name or nil
 end
 
--- Case-insensitive name search. Returns an array of card tables (at most `limit`, default 50).
--- With `includeText`, the card's effect text is searched as well as its name.
+--- Case-insensitive name search. Returns an array of card tables (at most `limit`, default 50).
+--- With `includeText`, the card's effect text is searched as well as its name.
+---@param text string
+---@param limit? integer Default 50
+---@param includeText? boolean Also search the effect text
+---@return Card[]
 function db.searchByName(text, limit, includeText)
     local results, seen = {}, {}
     limit = limit or 50
@@ -160,7 +176,7 @@ function db.searchByName(text, limit, includeText)
     return results
 end
 
--- Closes every card database and empties the card cache.
+--- Closes every card database and empties the card cache.
 function db.close()
     for _, database in ipairs(databases) do database:close() end
     databases, cache = {}, {}

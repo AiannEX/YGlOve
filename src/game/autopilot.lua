@@ -8,15 +8,24 @@ local announce = require("src.engine.announce")
 
 local bit = require("bit")
 
+---Answers core requests automatically.
+---@class Autopilot
+---@field style "random"|"passive"|string
+---@field rng love.RandomGenerator
 local Autopilot = {}
 Autopilot.__index = Autopilot
 
--- Creates an autopilot that answers core requests. style: "random" (random legal choices) or anything else (always the first/safest choice); seed: random seed.
+--- Creates an autopilot that answers core requests. style: "random" (random legal choices) or anything else (always the first/safest choice); seed: random seed.
+---@param style? "random"|"passive" Default "random"
+---@param seed? integer
+---@return Autopilot
 function Autopilot.new(style, seed)
     return setmetatable({ style = style or "random", rng = love and love.math.newRandomGenerator(seed or 1) }, Autopilot)
 end
 
--- Random integer from 1 to n using the autopilot's own generator. upperBound: upper bound.
+--- Random integer from 1 to n using the autopilot's own generator. upperBound: upper bound.
+---@param upperBound integer
+---@return integer
 function Autopilot:random(upperBound)
     return self.rng:random(upperBound)
 end
@@ -182,7 +191,9 @@ function handlers.announce(_, request)
     return Protocol.integer(0)
 end
 
--- Answers a core request. request: decoded request table (has .kind); returns the response bytes. Errors for unknown kinds.
+--- Answers a core request. request: decoded request table (has .kind); returns the response bytes. Errors for unknown kinds.
+---@param request Request
+---@return ResponseBytes
 function Autopilot:respond(request)
     local handler = handlers[request.kind]
     if not handler then error("no autopilot handler for request kind " .. tostring(request.kind)) end

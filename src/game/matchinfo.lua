@@ -31,6 +31,53 @@ local band = bit.band
 local TYPE, LOCATION, POS = Constants.TYPE, Constants.LOCATION, Constants.POSITION
 local ZONE = Constants.ZONE
 
+---The whole duel as plain values (match:GetMatchInfo()); the match updates it in place.
+---@class MatchInfo
+---@field TurnCount integer
+---@field PlayingPlayer? PlayerName Whose turn it is
+---@field ActivePlayer? PlayerName Who the game is waiting on (nil when nobody has to answer)
+---@field Phase? string "Main Phase 1", "Battle Phase" ...
+---@field Finished boolean
+---@field Winner? PlayerName|"Draw"
+---@field Player1 PlayerInfo The player who went first
+---@field Player2 PlayerInfo
+
+---@class PlayerInfo
+---@field Index PlayerIndex The core's number for this player
+---@field LP integer
+---@field Hand ZoneInfo
+---@field Field ZoneInfo Monster zones, then Spell & Trap zones
+---@field Graveyard ZoneInfo From the bottom card up
+---@field Banishment ZoneInfo
+---@field Main ZoneInfo The Deck, from the bottom card up
+---@field Extra ZoneInfo
+
+---@class ZoneInfo
+---@field Cards CardEntry[]
+
+---One card of the match info. The same table is kept while the card moves.
+---@class CardEntry
+---@field Object Card The long-lived Card (can also animate the card on screen)
+---@field OriginalCardType [string, string[]] { "Monster", { "Dragon", "Normal" } } as printed
+---@field Type [string, string[]] The current card type
+---@field OriginalName string
+---@field Name string The current name
+---@field Owner PlayerName
+---@field Location [PlayerName, "Hand"|"Field"|"Graveyard"|"Banishment"|"Deck"|"Extra", string[]] { controller, place, { slot } }
+---@field OriginalEffect string
+---@field Effect string The printed text (the core does not report changed texts)
+---@field Negated boolean True while its effects are negated
+---@field FaceUp boolean Whether the opponent can see it
+---@field OriginalLevel? integer Level, Rank or Link rating as printed; nil for non-monsters
+---@field OriginalAttribute? string
+---@field OriginalATK? integer|"?"
+---@field OriginalDEF? integer|"?" nil for Link monsters
+---@field Level? integer The current Level / Rank / Link rating
+---@field Attribute? string
+---@field ATK? integer|"?"
+---@field DEF? integer|"?"
+
+---@class MatchInfoModule
 local MatchInfo = {}
 
 -- Per info table: card -> its entry. Per entry: the original code its printed values were read from.
@@ -157,19 +204,23 @@ local function fillEntry(entry, card, playerName)
     entry.Level, entry.Attribute, entry.ATK, entry.DEF = monsterStats(card, currentLevel(card))
 end
 
--- An empty info table (before the duel has started).
+--- An empty info table (before the duel has started).
+---@return MatchInfo
 function MatchInfo.new()
-    local info = { TurnCount = 0 }
+    local info = { TurnCount = 0 } ---@type table<string, any>
     entriesOf[info] = setmetatable({}, { __mode = "k" })
     for _, name in ipairs({ "Player1", "Player2" }) do
-        local player = { LP = 0 }
+        local player = { LP = 0 } ---@type table<string, any>
         for _, group in ipairs(GROUPS) do player[group[1]] = { Cards = {} } end
         info[name] = player
     end
-    return info
+    return info --[[@as MatchInfo]]
 end
 
--- Brings an info table up to date with a Match (turn, players, every card).
+--- Brings an info table up to date with a Match (turn, players, every card).
+---@param info MatchInfo
+---@param match Match
+---@return MatchInfo
 function MatchInfo.update(info, match)
     local firstPlayer = match.firstPlayer or 0
     -- "Player1" for the player who went first, "Player2" for the other. player: 0 | 1.
@@ -211,7 +262,10 @@ function MatchInfo.update(info, match)
     return info
 end
 
--- The entry of a card in an info table, or nil when the card is not in the duel. card: a Card of the match.
+--- The entry of a card in an info table, or nil when the card is not in the duel. card: a Card of the match.
+---@param info MatchInfo
+---@param card Card
+---@return CardEntry|nil
 function MatchInfo.entryOf(info, card)
     return entriesOf[info][card]
 end

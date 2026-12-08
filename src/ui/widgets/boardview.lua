@@ -6,12 +6,26 @@
 local UI = require("src.ui.ui")
 local Widget = require("src.ui.widgets.widget")
 
+---@class BoardViewOptions
+---@field parent? Widget|table
+---@field board Board
+---@field getContext fun(): Snapshot|nil, PlayerIndex, BoardContext What to draw: snapshot, viewer, highlight callbacks
+---@field onPress? fun(hit: table|nil, x: number, y: number, button: integer) hit is Board:hit's result
+---@field z? number
+---@field id? string
+
+---@class BoardView: Widget
+---@field board Board
+---@field getContext fun(): Snapshot|nil, PlayerIndex, BoardContext
+---@field onPress? fun(hit: table|nil, x: number, y: number, button: integer)
 local BoardView = Widget.subclass()
 
--- Creates the view over the whole stage. opts: parent, board (a Board), getContext() -> snapshot, viewer, ctx
--- (what Board:draw wants), onPress(hit, x, y, button) where hit is Board:hit's result (may be nil), z, id.
+--- Creates the view over the whole stage. opts: parent, board (a Board), getContext() -> snapshot, viewer, ctx
+--- (what Board:draw wants), onPress(hit, x, y, button) where hit is Board:hit's result (may be nil), z, id.
+---@param opts BoardViewOptions
+---@return BoardView
 function BoardView.new(opts)
-    local self = setmetatable({}, BoardView)
+    local self = setmetatable({}, BoardView) --[[@as BoardView]]
     self.board = opts.board
     self.getContext = opts.getContext
     self.onPress = opts.onPress

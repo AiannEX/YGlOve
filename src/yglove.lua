@@ -117,10 +117,46 @@ local function lazyTable(paths, what)
     })
 end
 
+---The scripting API. Every module is loaded the first time it is used.
+---@class yglove
+---@field Card Card Cards and card checks (src/engine/card.lua)
+---@field cards CardDatabase The card databases (src/engine/db.lua)
+---@field text TextModule Card / system strings and names of constants (src/engine/text.lua)
+---@field deckFile DeckFileModule .ydk deck files (src/engine/ydk.lua)
+---@field Match Match A whole duel (src/game/match.lua)
+---@field MatchInfo MatchInfoModule The format of match:GetMatchInfo() (src/game/matchinfo.lua)
+---@field Session SessionModule What the duel screen plays: hotseat, host, client (src/game/session.lua)
+---@field Field FieldModule Field snapshots (src/engine/field.lua)
+---@field Duel Duel The raw ocgcore duel (src/engine/duel.lua)
+---@field Protocol ProtocolModule Core messages and response builders (src/engine/protocol.lua)
+---@field Autopilot Autopilot Automatic answers to requests (src/game/autopilot.lua)
+---@field Constants Constants Rules numbers: LOCATION, POSITION, TYPE ... (src/engine/constants.lua)
+---@field Config Config Look and layout numbers (src/config.lua)
+---@field ui UIModule The 1920x1080 stage and FlexLove set-up (src/ui/ui.lua)
+---@field Modals ModalsModule Ready-made dialogs (src/ui/modals.lua)
+---@field Board Board The duel field drawing (src/ui/board.lua)
+---@field Sprite Sprite Animated card on screen (src/ui/sprite.lua)
+---@field Prompt Prompt Turns requests into highlights, menus and dialogs (src/ui/prompt.lua)
+---@field gfx GfxModule Drawing helpers: fonts, colours, card faces (src/ui/gfx.lua)
+---@field widgets YgloveWidgets The widget classes
 local ygo = lazyTable(MODULES, "yglove")
+---@class YgloveWidgets
+---@field Widget Widget
+---@field Button Button
+---@field Label Label
+---@field Panel Panel
+---@field Dialog Dialog
+---@field TextField TextField
+---@field Checkbox Checkbox
+---@field ListRow ListRow
+---@field PopupMenu PopupMenu
+---@field CardView CardView
+---@field CardGrid CardGrid
+---@field BoardView BoardView
 ygo.widgets = lazyTable(WIDGETS, "yglove.widgets")
 
--- Every module name this table can load, sorted (handy in a console: print(table.concat(ygo.modules(), ", "))).
+--- Every module name this table can load, sorted (handy in a console: print(table.concat(ygo.modules(), ", "))).
+---@return string[] names
 function ygo.modules()
     local names = {}
     for name in pairs(MODULES) do names[#names + 1] = name end
@@ -133,8 +169,9 @@ end
 -- Start-up
 ----------------------------------------------------------------------------------------------
 
--- Loads the card data: every card database under assets/cards and the card / system strings.
--- Safe to call more than once. Returns the number of card databases that are open.
+--- Loads the card data: every card database under assets/cards and the card / system strings.
+--- Safe to call more than once. Returns the number of card databases that are open.
+---@return integer databases
 function ygo.loadCardData()
     local cards = ygo.cards
     if not cards.isOpen() then cards.openDirectory() end
@@ -142,7 +179,8 @@ function ygo.loadCardData()
     return cards.count()
 end
 
--- Version of the loaded ocgcore library as "major.minor".
+--- Version of the loaded ocgcore library as "major.minor".
+---@return string version
 function ygo.coreVersion()
     local major, minor = ygo.Duel.version()
     return major .. "." .. minor
@@ -152,26 +190,39 @@ end
 -- Shortcuts for the most common things a script does
 ----------------------------------------------------------------------------------------------
 
--- The database Card for a code. Unknown codes give a placeholder Card (card.missing == true), never nil.
+--- The database Card for a code. Unknown codes give a placeholder Card (card.missing == true), never nil.
+---@param code integer Card code (passcode)
+---@return Card
 function ygo.card(code)
     return ygo.Card.fromCode(code)
 end
 
--- Cards whose name contains `query` (case-insensitive). limit: most results (default 50);
--- includeText: also search the effect text. Returns an array of Cards.
+--- Cards whose name contains `query` (case-insensitive). limit: most results (default 50);
+--- includeText: also search the effect text. Returns an array of Cards.
+---@param query string
+---@param limit? integer Default 50
+---@param includeText? boolean Also search the effect text
+---@return Card[]
 function ygo.search(query, limit, includeText)
     return ygo.cards.searchByName(query, limit, includeText)
 end
 
--- Reads a deck file. path: project-relative .ydk path (e.g. "decks/Cubic.ydk").
--- Returns { main, extra, side } arrays of card codes, or nil and an error message.
+--- Reads a deck file. path: project-relative .ydk path (e.g. "decks/Cubic.ydk").
+--- Returns { main, extra, side } arrays of card codes, or nil and an error message.
+---@param path string Project-relative .ydk path
+---@return Deck|nil deck
+---@return string? error
 function ygo.loadDeck(path)
     return ygo.deckFile.load(path)
 end
 
--- Starts a duel between two decks and plays it until the core first needs an answer.
--- deckA, deckB: { main, extra } (as ygo.loadDeck returns); opts: more Match.new options (duel, shuffle).
--- Returns the Match: read match.request / match.snapshot, answer with match:respond(...).
+--- Starts a duel between two decks and plays it until the core first needs an answer.
+--- deckA, deckB: { main, extra } (as ygo.loadDeck returns); opts: more Match.new options (duel, shuffle).
+--- Returns the Match: read match.request / match.snapshot, answer with match:respond(...).
+---@param deckA Deck The deck of the player with core number 0
+---@param deckB Deck The deck of the player with core number 1
+---@param opts? {duel?: table, shuffle?: boolean} More Match.new options
+---@return Match
 function ygo.startMatch(deckA, deckB, opts)
     local options = {}
     for key, value in pairs(opts or {}) do options[key] = value end
@@ -188,42 +239,52 @@ end
 local duelStartListeners, duelEndListeners, boardListeners = {}, {}, {}
 local openMatch = nil
 
--- Calls fn(match, screen) whenever a duel screen opens. match is the Match (nil when this game is the client
--- of a duel hosted elsewhere); screen is the duel scene (src/scenes/duel.lua). The cards are not drawn yet at
--- this point: animate them from ygo.onBoardUpdate.
+--- Calls fn(match, screen) whenever a duel screen opens. match is the Match (nil when this game is the client
+--- of a duel hosted elsewhere); screen is the duel scene (src/scenes/duel.lua). The cards are not drawn yet at
+--- this point: animate them from ygo.onBoardUpdate.
+---@param fn fun(match: Match|nil, screen: table)
 function ygo.onDuelStart(fn)
     duelStartListeners[#duelStartListeners + 1] = fn
 end
 
--- Calls fn(match, screen) each time the duel screen has placed the cards of a new field state (the first
--- frame of a duel, and after every change). Card sprites exist then, and the board's own moves have started,
--- so card:moveTo, card:scaleTo, card:setHighlight ... take effect on top of them.
+--- Calls fn(match, screen) each time the duel screen has placed the cards of a new field state (the first
+--- frame of a duel, and after every change). Card sprites exist then, and the board's own moves have started,
+--- so card:moveTo, card:scaleTo, card:setHighlight ... take effect on top of them.
+---@param fn fun(match: Match|nil, screen: table)
 function ygo.onBoardUpdate(fn)
     boardListeners[#boardListeners + 1] = fn
 end
 
--- Calls fn(match, screen) when a duel screen closes (back to the menu).
+--- Calls fn(match, screen) when a duel screen closes (back to the menu).
+---@param fn fun(match: Match|nil, screen: table)
 function ygo.onDuelEnd(fn)
     duelEndListeners[#duelEndListeners + 1] = fn
 end
 
--- The Match of the open duel screen, or nil (no duel open, or the duel runs on another computer).
+--- The Match of the open duel screen, or nil (no duel open, or the duel runs on another computer).
+---@return Match|nil
 function ygo.currentMatch()
     return openMatch
 end
 
--- Called by the duel screen when it opens. match: its Match or nil; screen: the scene.
+--- Called by the duel screen when it opens. match: its Match or nil; screen: the scene.
+---@param match Match|nil
+---@param screen table
 function ygo.duelStarted(match, screen)
     openMatch = match
     for _, fn in ipairs(duelStartListeners) do fn(match, screen) end
 end
 
--- Called by the duel screen after it placed the cards of a new field state. match: its Match or nil; screen: the scene.
+--- Called by the duel screen after it placed the cards of a new field state. match: its Match or nil; screen: the scene.
+---@param match Match|nil
+---@param screen table
 function ygo.boardUpdated(match, screen)
     for _, fn in ipairs(boardListeners) do fn(match, screen) end
 end
 
--- Called by the duel screen when it closes. match: its Match or nil; screen: the scene.
+--- Called by the duel screen when it closes. match: its Match or nil; screen: the scene.
+---@param match Match|nil
+---@param screen table
 function ygo.duelEnded(match, screen)
     for _, fn in ipairs(duelEndListeners) do fn(match, screen) end
     if openMatch == match then openMatch = nil end

@@ -279,7 +279,7 @@ end
 -- Puts `card` into section `id` at `index` (default: the end), selects it there and scrolls to it.
 -- Returns the index it ended up at.
 function Scene:insertCard(card, id, index)
-    local section = self.selectedDeck[id]
+    local section = self.selectedDeck[id] --[[@as Card[] ]]
     index = math.max(1, math.min(index or #section + 1, #section + 1))
     table.insert(section, index, card)
     self.selectedDeckCard = { section = id, index = index }
@@ -314,7 +314,7 @@ end
 function Scene:removeSelectedCard()
     local selected = self.selectedDeckCard
     if not selected or not self.selectedDeck then return end
-    local section = self.selectedDeck[selected.section]
+    local section = self.selectedDeck[selected.section] --[[@as Card[] ]]
     if not section[selected.index] then return end
 
     local removed = table.remove(section, selected.index)

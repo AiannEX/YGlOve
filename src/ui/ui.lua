@@ -9,6 +9,10 @@
 --   UI.textinput / keypressed / wheelmoved   forwarded from the love callbacks
 local Config = require("src.config")
 
+---The 1920x1080 stage and FlexLove set-up.
+---@class UIModule
+---@field W number Stage width (1920)
+---@field H number Stage height (1080)
 local UI = {}
 
 UI.W, UI.H = Config.SCREEN.W, Config.SCREEN.H
@@ -28,6 +32,7 @@ local applyScale
 -- package searcher that maps "lib.modules.a.b" to "lib/a/b.lua" (works inside a fused game too).
 -- LuaJIT (what LÖVE runs) calls the searcher list `package.loaders`; Lua 5.2+ calls it `package.searchers`.
 local function installSearcher()
+    ---@diagnostic disable-next-line: deprecated
     local searchers = package.searchers or package.loaders
     -- Package searcher: maps `lib.modules.X` requires onto FlexLove's module path. name: module name being required.
     table.insert(searchers, 2, function(name)
@@ -93,7 +98,10 @@ function UI.flex() return flex end
 -- Building blocks
 ----------------------------------------------------------------------------------------------
 
--- Turns a palette entry { r, g, b [, a] } into a FlexLove Color; `alpha` overrides the entry's own.
+--- Turns a palette entry { r, g, b [, a] } into a FlexLove Color; `alpha` overrides the entry's own.
+---@param color PaletteColor
+---@param alpha? number
+---@return table flexColor
 function UI.color(color, alpha)
     color = color or Config.COLOR.TEXT
     return Color.new(color[1], color[2], color[3], alpha or color[4] or 1)
@@ -104,8 +112,10 @@ function UI.fontExists()
     return Config.FONT.PATH ~= nil and love.filesystem.getInfo(Config.FONT.PATH, "file") ~= nil
 end
 
--- Creates a FlexLove element from a property table. props: any FlexLove element property; the UI
--- font is added automatically when the project ships one. Returns the element.
+--- Creates a FlexLove element from a property table. props: any FlexLove element property; the UI
+--- font is added automatically when the project ships one. Returns the element.
+---@param props table FlexLove element properties
+---@return table element
 function UI.new(props)
     if props.fontFamily == nil and UI.fontExists() then props.fontFamily = Config.FONT.PATH end
     -- Widgets draw their own pressed look, so FlexLove's grey "pressed" overlay is switched off
@@ -114,8 +124,11 @@ function UI.new(props)
     return flex.new(props)
 end
 
--- Creates a stage-sized element that every element of one screen hangs from. id: unique name;
--- fill: optional palette colour for the background. Destroy the returned element to remove the screen.
+--- Creates a stage-sized element that every element of one screen hangs from. id: unique name;
+--- fill: optional palette colour for the background. Destroy the returned element to remove the screen.
+---@param id string
+---@param fill? PaletteColor
+---@return table element
 function UI.newStage(id, fill)
     return UI.new({
         id = id, positioning = "absolute", x = 0, y = 0, width = UI.W, height = UI.H,
@@ -123,8 +136,9 @@ function UI.newStage(id, fill)
     })
 end
 
--- Runs fn after the current draw pass (FlexLove callbacks must not change the element tree mid-frame).
--- A failing callback prints its traceback to the console (it would otherwise be a quiet FlexLove warning).
+--- Runs fn after the current draw pass (FlexLove callbacks must not change the element tree mid-frame).
+--- A failing callback prints its traceback to the console (it would otherwise be a quiet FlexLove warning).
+---@param fn fun()
 function UI.defer(fn)
     if not fn then return end
     -- Deferred callback: runs fn under xpcall and prints any error with a traceback.
@@ -134,7 +148,10 @@ function UI.defer(fn)
     end)
 end
 
--- Size in pixels of a text at a font size: UI.textWidth(text, size).
+--- Size in pixels of a text at a font size: UI.textWidth(text, size).
+---@param text string
+---@param size number
+---@return number
 function UI.textWidth(text, size)
     return UI.measureFont(size):getWidth(text)
 end
@@ -149,10 +166,16 @@ function UI.measureFont(size)
     return font
 end
 
--- Height of one line of text at a font size.
+--- Height of one line of text at a font size.
+---@param size number
+---@return number
 function UI.lineHeight(size) return UI.measureFont(size):getHeight() end
 
--- Height of `text` wrapped to `width` pixels at a font size.
+--- Height of `text` wrapped to `width` pixels at a font size.
+---@param text string
+---@param size number
+---@param width number
+---@return number
 function UI.wrappedHeight(text, size, width)
     local font = UI.measureFont(size)
     local _, lines = font:getWrap(text, width)
@@ -170,17 +193,27 @@ function applyScale()
     offsetX, offsetY = (width - UI.W * scale) / 2, (height - UI.H * scale) / 2
 end
 
--- Converts window pixels (love mouse events) to stage pixels.
+--- Converts window pixels (love mouse events) to stage pixels.
+---@param x number
+---@param y number
+---@return number x
+---@return number y
 function UI.toVirtual(x, y)
     return (x - offsetX) / scale, (y - offsetY) / scale
 end
 
--- Converts stage pixels to window pixels (used by tools that simulate the mouse).
+--- Converts stage pixels to window pixels (used by tools that simulate the mouse).
+---@param x number
+---@param y number
+---@return number x
+---@return number y
 function UI.toWindow(x, y)
     return x * scale + offsetX, y * scale + offsetY
 end
 
--- Mouse position in stage pixels.
+--- Mouse position in stage pixels.
+---@return number x
+---@return number y
 function UI.mouse()
     return UI.toVirtual(love.mouse.getPosition())
 end
@@ -219,6 +252,7 @@ function UI.beginStage()
     if not realSetScissor then
         realSetScissor, realGetScissor = love.graphics.setScissor, love.graphics.getScissor
         -- stage pixels in, window pixels out; nil clears back to the letterbox
+        ---@diagnostic disable-next-line: duplicate-set-field
         love.graphics.setScissor = function(x, y, width, height)
             if x == nil then
                 realSetScissor(math.floor(offsetX), math.floor(offsetY), math.ceil(UI.W * scale), math.ceil(UI.H * scale))
@@ -228,6 +262,7 @@ function UI.beginStage()
             end
         end
         -- Replacement for love.graphics.getScissor that reports the clip in stage pixels. Returns x, y, width, h or nil when no clip is set.
+        ---@diagnostic disable-next-line: duplicate-set-field
         love.graphics.getScissor = function()
             local x, y, width, height = realGetScissor()
             if not x then return nil end
@@ -265,7 +300,8 @@ function UI.keypressed(key, scancode, isrepeat) if flex then flex.keypressed(key
 -- Forwards the mouse wheel to the scrollable element under the cursor.
 function UI.wheelmoved(dx, dy) if flex then flex.wheelmoved(dx, dy) end end
 
--- True while a text field has keyboard focus (so single-letter shortcuts must be ignored).
+--- True while a text field has keyboard focus (so single-letter shortcuts must be ignored).
+---@return boolean
 function UI.isTyping()
     local focused = flex and flex.getFocusedElement()
     return focused ~= nil and (focused.editable or focused._textEditor ~= nil)

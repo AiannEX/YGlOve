@@ -19,6 +19,15 @@ local Button = require("src.ui.widgets.button")
 local CardGrid = require("src.ui.widgets.cardgrid")
 local TextField = require("src.ui.widgets.textfield")
 
+---@class Modal
+---@field hoverCode? integer Card under the mouse, for the info panel
+---@field update fun(self: Modal) Call every frame
+---@field destroy fun(self: Modal)
+---@field automation fun(self: Modal): table[]
+---@field wheelmoved? fun(self: Modal, dx: number, dy: number) Scrolls card lists
+
+---Ready-made dialogs. Each returns a Modal.
+---@class ModalsModule
 local Modals = {}
 local MODAL = Config.MODAL
 
@@ -53,7 +62,9 @@ function Modal:automation() return self.actions or {} end
 -- Choice: a message and a vertical list of buttons
 ----------------------------------------------------------------------------------------------
 
--- opts: title, text (optional message), options = { {label=, value=, enabled=} }, onChoose(value), width
+--- opts: title, text (optional message), options = { {label=, value=, enabled=} }, onChoose(value), width
+---@param opts {title?: string, text?: string, options: {label: string, value: any, enabled?: boolean}[], onChoose: fun(value: any), width?: number}
+---@return Modal
 function Modals.choice(opts)
     local layout = MODAL.CHOICE
     local width = opts.width or layout.WIDTH
@@ -96,8 +107,10 @@ end
 -- Card list: grid of cards with captions, selection state and buttons
 ----------------------------------------------------------------------------------------------
 
--- opts: title (string or function), subtitle, items = { {code=, faceDown=, caption=, selected=, enabled=, badge=} },
---       onItem(index), buttons = { {label=, enabled=bool|fn, action=fn} }, closeable (adds Close), onClose
+--- opts: title (string or function), subtitle, items = { {code=, faceDown=, caption=, selected=, enabled=, badge=} },
+---       onItem(index), buttons = { {label=, enabled=bool|fn, action=fn} }, closeable (adds Close), onClose
+---@param opts {title?: string|(fun(): string), subtitle?: string, items: {code: integer, faceDown?: boolean, caption?: string, selected?: boolean, enabled?: boolean, badge?: string}[], onItem?: fun(index: integer), buttons?: {label: string, enabled?: boolean|(fun(): boolean), action: fun()}[], closeable?: boolean, onClose?: fun()}
+---@return Modal
 function Modals.cardList(opts)
     local layout = MODAL.CARD_LIST
     local itemW, itemH, GAP, capH = layout.ITEM_W, layout.ITEM_H, layout.GAP, layout.CAPTION_H
@@ -112,7 +125,12 @@ function Modals.cardList(opts)
     local self = newModal(dialog)
     self.items = opts.items
     -- Title text: opts.title may be a string or a function returning one. Returns the string.
-    local function currentTitle() return type(opts.title) == "function" and opts.title() or opts.title or "" end
+    ---@return string
+    local function currentTitle()
+        local title = opts.title
+        if type(title) == "function" then return title() end
+        return title or ""
+    end
 
     local title = Label.new({ parent = dialog.panel, x = layout.PAD, y = layout.TITLE_Y, w = panelW - layout.PAD * 2,
         h = math.ceil(UI.lineHeight(layout.TITLE_FONT)), text = currentTitle(), size = layout.TITLE_FONT,
@@ -133,7 +151,7 @@ function Modals.cardList(opts)
         highlight = opts.onItem and "SELECTABLE" or nil,
         -- A press on a card of the list: a left click on an enabled card calls opts.onItem(index) after the frame. index: card number; button: mouse button; item: the card entry.
         onPress = function(index, button, _, _, item)
-            if button == 1 and item and item.enabled ~= false and opts.onItem then
+            if button == 1 and index and item and item.enabled ~= false and opts.onItem then
                 -- Deferred item pick: reports the chosen index to opts.onItem. index: position of the item.
                 UI.defer(function() opts.onItem(index) end)
             end
@@ -200,7 +218,9 @@ end
 -- Bit mask picker (race / attribute announcements)
 ----------------------------------------------------------------------------------------------
 
--- opts: title, entries = { {label=, mask=} }, count, onConfirm(mask)
+--- opts: title, entries = { {label=, mask=} }, count, onConfirm(mask)
+---@param opts {title?: string, entries: {label: string, mask: integer}[], count: integer, onConfirm: fun(mask: integer)}
+---@return Modal
 function Modals.mask(opts)
     local layout = MODAL.MASK
     local cols, buttonW, buttonH, gap = layout.COLUMNS, layout.BUTTON_W, layout.BUTTON_H, layout.GAP
@@ -281,7 +301,10 @@ function Modals.mask(opts)
     return self
 end
 
--- Entries for Modals.mask built from an availability bit mask.
+--- Entries for Modals.mask built from an availability bit mask.
+---@param names {[1]: integer, [2]: string}[] e.g. text.raceNames
+---@param available integer Mask of the allowed choices
+---@return {label: string, mask: integer}[]
 function Modals.maskEntries(names, available)
     local entries = {}
     for _, entry in ipairs(names) do
@@ -296,7 +319,9 @@ end
 -- Announce a card by name (ANNOUNCE_CARD)
 ----------------------------------------------------------------------------------------------
 
--- opts: opcodes (from the request), onChoose(code)
+--- opts: opcodes (from the request), onChoose(code)
+---@param opts {opcodes: integer[], onChoose: fun(code: integer)}
+---@return Modal
 function Modals.announceCard(opts)
     local layout = MODAL.ANNOUNCE
     local width, height = layout.WIDTH, layout.HEADER_H + layout.MAX_RESULTS * layout.ROW_PITCH + layout.FOOTER_H

@@ -7,14 +7,44 @@ local Config = require("src.config")
 local Widget = require("src.ui.widgets.widget")
 local Label = require("src.ui.widgets.label")
 
+---@class TextFieldOptions
+---@field parent? Widget|table|nil
+---@field x? number
+---@field y? number
+---@field w number
+---@field h number
+---@field text? string Initial text
+---@field placeholder? string
+---@field size? number Font size
+---@field maxLength? integer
+---@field filter? string Lua pattern; only matching characters can be typed (e.g. "%d")
+---@field onChange? fun(text: string)
+---@field onSubmit? fun(text: string) Enter was pressed
+---@field onFocus? fun()
+---@field onBlur? fun()
+---@field look? string Key of Config.COLOR.FIELDS
+---@field radius? number
+---@field borderWidth? number
+---@field align? "left"|"center"
+---@field padX? number
+---@field z? number
+---@field id? string
+
+---@class TextField: Widget
+---@field filter? string
+---@field look string
+---@field onChange? fun(text: string)
+---@field onSubmit? fun(text: string)
 local TextField = Widget.subclass()
 
--- Creates a text field. opts: parent, x, y, w, h, text (initial), placeholder, size (font size),
--- maxLength (characters), filter (Lua pattern; only characters matching it can be typed, e.g. "%d"),
--- onChange(text) after every edit, onSubmit(text) when Enter is pressed, onFocus()/onBlur(), z, id,
--- look (key of Config.COLOR.FIELDS, default "DEFAULT"), radius, borderWidth, align ("left" default | "center"), padX.
+--- Creates a text field. opts: parent, x, y, w, h, text (initial), placeholder, size (font size),
+--- maxLength (characters), filter (Lua pattern; only characters matching it can be typed, e.g. "%d"),
+--- onChange(text) after every edit, onSubmit(text) when Enter is pressed, onFocus()/onBlur(), z, id,
+--- look (key of Config.COLOR.FIELDS, default "DEFAULT"), radius, borderWidth, align ("left" default | "center"), padX.
+---@param opts TextFieldOptions
+---@return TextField
 function TextField.new(opts)
-    local self = setmetatable({}, TextField)
+    local self = setmetatable({}, TextField) --[[@as TextField]]
     local fieldStyle = Config.UI.FIELD
     self.filter = opts.filter
     self.look = opts.look or "DEFAULT"
@@ -66,21 +96,24 @@ function TextField:refresh()
     element.textColor = UI.color(colors.TEXT)
 end
 
--- The text currently in the box.
+--- The text currently in the box.
+---@return string
 function TextField:getText() return self.element:getText() or "" end
 
--- Replaces the text (does not call onChange). text: string.
+--- Replaces the text (does not call onChange). text: string.
+---@param text string
 function TextField:setText(text)
     self.element:setText(text or "")
 end
 
--- Gives the box keyboard focus.
+--- Gives the box keyboard focus.
 function TextField:focus() self.element:focus(); self:refresh() end
 
--- Takes keyboard focus away.
+--- Takes keyboard focus away.
 function TextField:blur() self.element:blur(); self:refresh() end
 
--- Whether the box has keyboard focus.
+--- Whether the box has keyboard focus.
+---@return boolean
 function TextField:isFocused() return self.element ~= nil and self.element:isFocused() end
 
 return TextField

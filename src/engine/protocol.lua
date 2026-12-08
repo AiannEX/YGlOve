@@ -5,6 +5,12 @@
 local bit = require("bit")
 local Constants = require("src.engine.constants")
 
+---@class ProtocolModule
+---@field u8 fun(value: integer): ResponseBytes
+---@field u16 fun(value: integer): ResponseBytes
+---@field u32 fun(value: integer): ResponseBytes
+---@field i32 fun(value: integer): ResponseBytes
+---@field u64 fun(value: integer): ResponseBytes
 local Protocol = {}
 
 local MSG = {
@@ -137,15 +143,22 @@ end
 
 -- Response builders ----------------------------------------------------------------------
 
--- Idle/battle commands: low 16 bits = category, high 16 bits = index.
+--- Idle/battle commands: low 16 bits = category, high 16 bits = index.
+---@param category integer A Constants.CMD.IDLE / Constants.CMD.BATTLE value
+---@param index? integer 0-based position in the request's list for that command
+---@return ResponseBytes
 function Protocol.command(category, index)
     return Protocol.i32(category + (index or 0) * 65536)
 end
 
--- Encodes a signed integer response (choices, yes/no). count: number.
+--- Encodes a signed integer response (choices, yes/no). count: number.
+---@param count integer
+---@return ResponseBytes
 function Protocol.integer(count) return Protocol.i32(count) end
 
--- SELECT_CARD / SELECT_TRIBUTE / SELECT_SUM: array of 0-based indices, or nil to cancel.
+--- SELECT_CARD / SELECT_TRIBUTE / SELECT_SUM: array of 0-based indices, or nil to cancel.
+---@param indices integer[]|nil 0-based indices into request.cards; nil cancels
+---@return ResponseBytes
 function Protocol.cards(indices)
     if not indices then return Protocol.i32(-1) end
     local out = { Protocol.i32(0), Protocol.u32(#indices) }
@@ -153,13 +166,17 @@ function Protocol.cards(indices)
     return table.concat(out)
 end
 
--- SELECT_UNSELECT_CARD: pick a single entry (0-based, selectable first then unselectable) or finish.
+--- SELECT_UNSELECT_CARD: pick a single entry (0-based, selectable first then unselectable) or finish.
+---@param index integer|nil 0-based; nil finishes
+---@return ResponseBytes
 function Protocol.unselect(index)
     if not index then return Protocol.i32(-1) end
     return Protocol.i32(1) .. Protocol.i32(index)
 end
 
--- SELECT_PLACE / SELECT_DISFIELD: array of { player, location, sequence }.
+--- SELECT_PLACE / SELECT_DISFIELD: array of { player, location, sequence }.
+---@param places {player: PlayerIndex, location: integer, sequence: integer}[]
+---@return ResponseBytes
 function Protocol.places(places)
     local out = {}
     for _, place in ipairs(places) do
@@ -168,14 +185,18 @@ function Protocol.places(places)
     return table.concat(out)
 end
 
--- SELECT_COUNTER: one int16 per card.
+--- SELECT_COUNTER: one int16 per card.
+---@param counts integer[] One count per card of the request
+---@return ResponseBytes
 function Protocol.counters(counts)
     local out = {}
     for i, count in ipairs(counts) do out[i] = Protocol.u16(count) end
     return table.concat(out)
 end
 
--- SORT_CARD / SORT_CHAIN: array of 0-based indices, or nil for the default order.
+--- SORT_CARD / SORT_CHAIN: array of 0-based indices, or nil for the default order.
+---@param indices integer[]|nil 0-based; nil keeps the default order
+---@return ResponseBytes
 function Protocol.order(indices)
     if not indices then return string.char(255) end
     local out = {}
@@ -429,12 +450,16 @@ REQUESTS[MSG.ROCK_PAPER_SCISSORS] = function(reader)
     return { kind = "rps", player = reader:u8() }
 end
 
--- True when a core message is one that needs an answer from the player. msgType: message id.
+--- True when a core message is one that needs an answer from the player. msgType: message id.
+---@param msgType integer
+---@return boolean
 function Protocol.isRequest(msgType)
     return REQUESTS[msgType] ~= nil
 end
 
--- Decodes a request message ({type, data}); returns nil if it is not a request.
+--- Decodes a request message ({type, data}); returns nil if it is not a request.
+---@param message {type: integer, data: string}
+---@return Request|nil
 function Protocol.decodeRequest(message)
     local decoder = REQUESTS[message.type]
     if not decoder then return nil end
@@ -545,7 +570,9 @@ EVENTS[MSG.HAND_RES] = function(reader)
     return { hand0 = bit.band(value, 3), hand1 = bit.band(bit.rshift(value, 2), 3) }
 end
 
--- Decodes an informational message into { name = "...", ...fields }. Unknown messages keep `raw`.
+--- Decodes an informational message into { name = "...", ...fields }. Unknown messages keep `raw`.
+---@param message {type: integer, data: string}
+---@return table event With .name ("MSG_MOVE" ...) and the message's fields
 function Protocol.decodeEvent(message)
     local name = NAMES[message.type] or ("MSG_" .. message.type)
     local decoder = EVENTS[message.type]

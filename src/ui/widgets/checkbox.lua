@@ -6,14 +6,41 @@ local Config = require("src.config")
 local Widget = require("src.ui.widgets.widget")
 local Label = require("src.ui.widgets.label")
 
+---@class CheckboxOptions
+---@field parent? Widget|table|nil
+---@field x? number
+---@field y? number
+---@field w? number Box + label width
+---@field h? number Clickable height
+---@field label? string
+---@field size? number Font size
+---@field checked? boolean
+---@field color? PaletteColor Label and box colour
+---@field accent? PaletteColor Colour of the tick
+---@field box? {w?: number, h?: number, radius?: number, border?: number, gap?: number}
+---@field boxRight? boolean Put the box after the label
+---@field onChange? fun(checked: boolean)
+---@field z? number
+---@field id? string
+
+---@class Checkbox: Widget
+---@field checked boolean
+---@field onChange? fun(checked: boolean)
+---@field accent PaletteColor
+---@field size number
+---@field filled boolean
+---@field boxElement table
+---@field text Label
 local Checkbox = Widget.subclass()
 
--- Creates a checkbox. opts: parent, x, y, w (box + label width; with boxRight it is worked out from the text),
--- h (clickable height, default the box size), label, size (font size), checked, color (label and box colour),
--- accent (colour of the tick), box = { w, h, radius, border, gap } (box look, default Config.UI.CHECKBOX),
--- boxRight (put the box after the label instead of before it), onChange(checked), z, id.
+--- Creates a checkbox. opts: parent, x, y, w (box + label width; with boxRight it is worked out from the text),
+--- h (clickable height, default the box size), label, size (font size), checked, color (label and box colour),
+--- accent (colour of the tick), box = { w, h, radius, border, gap } (box look, default Config.UI.CHECKBOX),
+--- boxRight (put the box after the label instead of before it), onChange(checked), z, id.
+---@param opts CheckboxOptions
+---@return Checkbox
 function Checkbox.new(opts)
-    local self = setmetatable({}, Checkbox)
+    local self = setmetatable({}, Checkbox) --[[@as Checkbox]]
     local checkboxStyle = Config.UI.CHECKBOX
     local box = opts.box or {}
     local boxW, boxH = box.w or checkboxStyle.BOX, box.h or box.w or checkboxStyle.BOX
@@ -60,7 +87,7 @@ function Checkbox:refresh()
     end
 end
 
--- Flips the box and reports it through onChange.
+--- Flips the box and reports it through onChange.
 function Checkbox:toggle()
     self:setChecked(not self.checked)
     if self.onChange then
@@ -70,16 +97,18 @@ function Checkbox:toggle()
     end
 end
 
--- Sets the state without calling onChange. checked: boolean.
+--- Sets the state without calling onChange. checked: boolean.
+---@param checked boolean
 function Checkbox:setChecked(checked)
     self.checked = checked and true or false
     self:refresh()
 end
 
--- Whether the box is ticked.
+--- Whether the box is ticked.
+---@return boolean
 function Checkbox:isChecked() return self.checked end
 
--- Removes the checkbox and its parts.
+--- Removes the checkbox and its parts.
 function Checkbox:destroy()
     if self.text then self.text:destroy() self.text = nil end
     Widget.destroy(self)

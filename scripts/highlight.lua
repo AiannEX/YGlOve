@@ -2,6 +2,7 @@
 --   love . --run scripts/highlight.lua
 -- then play a local duel. Every face-up monster with 2000 or more ATK gets a highlight frame, and a card
 -- that just arrived on the field pops once it has landed.
+---@type yglove
 local ygo = ...
 
 local lastPlace = setmetatable({}, { __mode = "k" })   -- Card -> slot name at the last board update

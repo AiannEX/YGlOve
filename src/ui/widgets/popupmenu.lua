@@ -8,12 +8,23 @@ local Widget = require("src.ui.widgets.widget")
 local Panel = require("src.ui.widgets.panel")
 local Button = require("src.ui.widgets.button")
 
+---@class PopupMenuOption
+---@field label string
+---@field value any Passed to onChoose
+---@field enabled? boolean
+
+---@class PopupMenu: Widget
+---@field opts table
+---@field panel Panel
+---@field buttons Button[]
 local PopupMenu = Widget.subclass()
 
--- Creates a menu. opts: x, y (where the mouse was, stage pixels), options (array of { label, value, enabled }),
--- onChoose(value, option), onClose() called when it is dismissed without a choice.
+--- Creates a menu. opts: x, y (where the mouse was, stage pixels), options (array of { label, value, enabled }),
+--- onChoose(value, option), onClose() called when it is dismissed without a choice.
+---@param opts {x: number, y: number, options: PopupMenuOption[], onChoose?: fun(value: any, option: PopupMenuOption), onClose?: fun()}
+---@return PopupMenu
 function PopupMenu.new(opts)
-    local self = setmetatable({}, PopupMenu)
+    local self = setmetatable({}, PopupMenu) --[[@as PopupMenu]]
     local menuStyle = Config.PROMPT.MENU
     self.opts = opts
     local width = menuStyle.W
@@ -48,7 +59,7 @@ function PopupMenu.new(opts)
     return self
 end
 
--- Closes the menu without choosing anything.
+--- Closes the menu without choosing anything.
 function PopupMenu:dismiss()
     local onClose = self.opts.onClose
     -- Deferred close: destroys the popup and then calls onClose if given.
@@ -58,7 +69,7 @@ function PopupMenu:dismiss()
     end)
 end
 
--- Removes the menu from the screen.
+--- Removes the menu from the screen.
 function PopupMenu:destroy()
     if self.panel then self.panel:destroy() self.panel = nil end
     Widget.destroy(self)

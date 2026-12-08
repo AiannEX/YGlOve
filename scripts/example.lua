@@ -1,6 +1,7 @@
 -- Example script. Run it from the project folder with:
 --   love . --script scripts/example.lua
 -- A script receives the scripting API (src/yglove.lua) as its argument.
+---@type yglove
 local ygo = ...
 local LOCATION = ygo.Constants.LOCATION
 
@@ -55,7 +56,7 @@ if followed then
         if not match.request or match.finished then break end
         match:respond(pilot:respond(match.request))
     end
-    local entry = match:cardInfo(card) -- the entry stays the same table too (followed == entry)
+    local entry = assert(match:cardInfo(card)) -- the entry stays the same table too (followed == entry)
     print(("after 40 more steps it is at %s %s (location constant %d)"):format(entry.Location[2], entry.Location[3][1],
         card.location))
 end

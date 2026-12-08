@@ -18,6 +18,19 @@ local Autopilot = require("src.game.autopilot")
 local LOCATION = Constants.LOCATION
 local CMD = Constants.CMD
 
+---Turns a core request into board highlights, menus and dialogs.
+---@class Prompt
+---@field env {snapshot: Snapshot, respond: fun(bytes: ResponseBytes), setChainMode: fun(enabled: boolean), log: fun(line: string)}
+---@field request Request
+---@field title string
+---@field titleFn? fun(): string
+---@field buttons table[] Action bar buttons
+---@field actions? table<integer, table[]> Card place key -> actions { label, response }
+---@field pileActions? table<integer, boolean>
+---@field menu? PopupMenu
+---@field modal? Modal
+---@field orphans? table[] Actions on cards the board does not show
+---@field report? string[] Lines describing how the request was mapped (F3 overlay, action log)
 local Prompt = {}
 Prompt.__index = Prompt
 
@@ -572,8 +585,12 @@ function Prompt:cardState(card)
     if self.actions and self.actions[keyOf(card)] then return "selectable" end
 end
 
--- Highlight state of a board zone (only zone-selection prompts override this).
-function Prompt:zoneState() end
+--- Highlight state of a board zone (only zone-selection prompts override this).
+---@param _controller PlayerIndex
+---@param _location integer
+---@param _sequence integer
+---@return HighlightKind|nil
+function Prompt:zoneState(_controller, _location, _sequence) end
 
 -- Whether any card in this pile (controller, location) has an action the player can take.
 -- Returns "selectable" or nil.
@@ -614,8 +631,10 @@ function Prompt:closeMenu()
     if self.menu then self.menu:destroy() self.menu = nil end
 end
 
--- Zone clicks are only meaningful for zone-selection prompts, which replace this.
-function Prompt:clickZone() return false end
+--- Zone clicks are only meaningful for zone-selection prompts, which replace this.
+---@param _zone Place The clicked zone
+---@return boolean handled
+function Prompt:clickZone(_zone) return false end
 
 -- Per-frame refresh (the modal, when there is one, keeps its own state in sync).
 function Prompt:update()

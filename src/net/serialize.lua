@@ -73,6 +73,7 @@ local function decode(text, pos, depth, budget)
             key, pos = decode(text, pos, depth + 1, budget)
             value, pos = decode(text, pos, depth + 1, budget)
             if key == nil then error("nil key", 0) end
+            ---@diagnostic disable-next-line: need-check-nil
             result[key] = value
         end
         return result, pos + 1

@@ -1,7 +1,10 @@
 -- .ydk deck files: #main / #extra / !side sections, one card code per line.
+---@class DeckFileModule
 local ydk = {}
 
--- Parses the text of a .ydk deck file. contents: file text. Returns { main, extra, side } arrays of card codes.
+--- Parses the text of a .ydk deck file. contents: file text. Returns { main, extra, side } arrays of card codes.
+---@param contents string
+---@return Deck
 function ydk.parse(contents)
     local deck = { main = {}, extra = {}, side = {} }
     local section = deck.main
@@ -16,14 +19,19 @@ function ydk.parse(contents)
     return deck
 end
 
--- Loads a project-relative .ydk file. Returns the deck table, or nil and an error message.
+--- Loads a project-relative .ydk file. Returns the deck table, or nil and an error message.
+---@param path string Project-relative .ydk path
+---@return Deck|nil deck
+---@return string? error
 function ydk.load(path)
     local contents, err = love.filesystem.read(path)
-    if not contents then return nil, err or ("cannot read " .. path) end
+    if not contents then return nil, tostring(err or ("cannot read " .. path)) end
     return ydk.parse(contents)
 end
 
--- Lists project-relative paths of the .ydk files in a directory (default: decks).
+--- Lists project-relative paths of the .ydk files in a directory (default: decks).
+---@param dir? string Default decks
+---@return string[] paths
 function ydk.list(dir)
     dir = dir or "decks"
     love.filesystem.createDirectory(dir)
@@ -42,15 +50,21 @@ local function projectRoot()
     return love.filesystem.getSource()
 end
 
--- Where a project-relative path really is on disk; for files that only exist in LÖVE's save folder, that folder.
+--- Where a project-relative path really is on disk; for files that only exist in LÖVE's save folder, that folder.
+---@param path string
+---@return string
 function ydk.realPath(path)
     local dir = love.filesystem.getRealDirectory(path)
     if dir then return dir .. "/" .. path end
     return projectRoot() .. "/" .. path
 end
 
--- Saves a deck to a project-relative .ydk file (normally ./decks/<name>.ydk next to the game).
--- Returns true on success, or false and an error message.
+--- Saves a deck to a project-relative .ydk file (normally ./decks/<name>.ydk next to the game).
+--- Returns true on success, or false and an error message.
+---@param path string Project-relative .ydk path
+---@param deck Deck
+---@return boolean ok
+---@return string? error
 function ydk.save(path, deck)
     if type(path) ~= "string" or path == "" or type(deck) ~= "table" then
         return false, "invalid path or deck"

@@ -6,6 +6,7 @@ local db = require("src.engine.db")
 local Card = require("src.engine.card")
 local bit = require("bit")
 
+---@class FieldModule
 local Field = {}
 
 local LOCATION = Constants.LOCATION
@@ -16,6 +17,21 @@ local ZONES = {
     { "grave", LOCATION.GRAVE }, { "banished", LOCATION.REMOVED }, { "extra", LOCATION.EXTRA },
 }
 
+---@class SnapshotPlayer
+---@field lp integer Life points
+---@field deck Card[] From the bottom card up
+---@field hand Card[] Left to right
+---@field grave Card[] From the bottom card up
+---@field banished Card[]
+---@field extra Card[]
+---@field mzone table<integer, Card> Monster zones by sequence (0-4 main, 5-6 Extra Monster Zones)
+---@field szone table<integer, Card> Spell & Trap zones by sequence (0-4, 5 = Field Zone)
+
+---The duel state at one moment: both players' cards by zone, life points and the chain.
+---@class Snapshot
+---@field players table<PlayerIndex, SnapshotPlayer>
+---@field chain ChainLink[] The current chain, first link first
+---@field index table<integer, Card> Cards by place (use snapshot:find)
 local Snapshot = {}
 Snapshot.__index = Snapshot
 
@@ -24,17 +40,25 @@ local function key(controller, location, sequence)
     return controller * 10000000 + location * 10000 + sequence
 end
 
--- Whether `viewer` (0/1) may see a card's identity (the rules live in Card:isVisibleTo).
+--- Whether `viewer` (0/1) may see a card's identity (the rules live in Card:isVisibleTo).
+---@param card Card
+---@param viewer PlayerIndex
+---@return boolean
 function Field.isVisible(card, viewer)
     return Card.isVisibleTo(card, viewer)
 end
 
--- Finds a card by controller/location/sequence, or nil.
+--- Finds a card by controller/location/sequence, or nil.
+---@param controller PlayerIndex
+---@param location integer A Constants.LOCATION value
+---@param sequence integer
+---@return Card|nil
 function Snapshot:find(controller, location, sequence)
     return self.index[key(controller, location, sequence)]
 end
 
--- Calls fn for every card of both players. fn(card, controller, zoneName, slot).
+--- Calls fn for every card of both players. fn(card, controller, zoneName, slot).
+---@param fn fun(card: Card)
 function Snapshot:forEachCard(fn)
     for playerIndex = 0, 1 do
         local player = self.players[playerIndex]
@@ -49,7 +73,10 @@ function Snapshot:forEachCard(fn)
     end
 end
 
--- Returns an array of the cards in `zone` for `player` regardless of storage style.
+--- Returns an array of the cards in `zone` for `player` regardless of storage style.
+---@param player PlayerIndex
+---@param zone ZoneName
+---@return Card[]
 function Snapshot:cardsIn(player, zone)
     local slots, out = self.players[player][zone], {}
     if zone == "mzone" or zone == "szone" then
@@ -62,8 +89,9 @@ function Snapshot:cardsIn(player, zone)
     return out
 end
 
--- Replaces every card of the snapshot with fn(card) (which must keep its controller / location / sequence)
--- and rebuilds the lookup index. Match uses it to put its long-lived card objects in place of fresh ones.
+--- Replaces every card of the snapshot with fn(card) (which must keep its controller / location / sequence)
+--- and rebuilds the lookup index. Match uses it to put its long-lived card objects in place of fresh ones.
+---@param fn fun(card: Card): Card
 function Snapshot:mapCards(fn)
     self.index = {}
     for playerIndex = 0, 1 do
@@ -79,12 +107,14 @@ function Snapshot:mapCards(fn)
     end
 end
 
--- Reads the whole duel state from the core into a Snapshot (players, cards by zone, chain). duel: the engine duel handle.
+--- Reads the whole duel state from the core into a Snapshot (players, cards by zone, chain). duel: the engine duel handle.
+---@param duel Duel
+---@return Snapshot
 function Field.snapshot(duel)
     local snap = setmetatable({ players = {}, index = {}, chain = {} }, Snapshot)
 
     for playerIndex = 0, 1 do
-        local player = { lp = 0 }
+        local player = { lp = 0 } ---@type table<string, any>
         snap.players[playerIndex] = player
 
         for _, zone in ipairs(ZONES) do
@@ -124,13 +154,15 @@ function Field.snapshot(duel)
     return snap
 end
 
--- Returns a plain, serializable copy of the snapshot in which every card `viewer` may not see
--- has its identity removed (code = 0, hidden = true). Safe to send to that player's client.
+--- Returns a plain, serializable copy of the snapshot in which every card `viewer` may not see
+--- has its identity removed (code = 0, hidden = true). Safe to send to that player's client.
+---@param viewer PlayerIndex
+---@return table plain
 function Snapshot:forViewer(viewer)
     local plain = { players = {}, chain = {} }
     for playerIndex = 0, 1 do
         local source = self.players[playerIndex]
-        local out = { lp = source.lp }
+        local out = { lp = source.lp } ---@type table<string, any>
         for _, zone in ipairs(ZONES) do
             local slots = {}
             for key, card in pairs(source[zone[1]]) do slots[key] = Card.censoredFor(card, viewer) end
@@ -148,7 +180,9 @@ function Snapshot:forViewer(viewer)
     return plain
 end
 
--- Rebuilds a usable snapshot (lookup index, card database info) from forViewer's output.
+--- Rebuilds a usable snapshot (lookup index, card database info) from forViewer's output.
+---@param plain table What Snapshot:forViewer returned
+---@return Snapshot
 function Field.fromPlain(plain)
     local snap = setmetatable({ players = plain.players, index = {}, chain = plain.chain or {} }, Snapshot)
     for playerIndex = 0, 1 do

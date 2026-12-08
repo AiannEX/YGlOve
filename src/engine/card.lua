@@ -18,6 +18,56 @@ local text = require("src.engine.text")
 local TYPE, LOCATION, POS = Constants.TYPE, Constants.LOCATION, Constants.POSITION
 local band, bor = bit.band, bit.bor
 
+---A Yu-Gi-Oh! card: a database entry, a card in a duel (with live state) or a deck entry.
+---@class Card
+---@field code integer Card code (passcode); in a duel the current code (name changes alter it)
+---@field name string
+---@field desc string Effect / flavour text
+---@field type integer Constants.TYPE mask
+---@field race integer Monster type mask (64-bit)
+---@field attribute integer Constants.ATTRIBUTE mask
+---@field level integer Level / Rank / Link rating in the low byte (use card:levelValue()); in a duel the current Level
+---@field attack integer ATK (-2 = "?"); in a duel the current ATK
+---@field defense integer DEF (-2 = "?"); in a duel the current DEF
+---@field alias integer Code of the card this one is an alternate artwork of (0 = none)
+---@field setcodes integer[] Archetype codes
+---@field strings string[] The card's 16 effect / prompt strings (str1..str16)
+---@field ot integer
+---@field category integer
+---@field link_marker integer Link arrows of a database card
+---@field lscale? integer Left Pendulum Scale
+---@field rscale? integer Right Pendulum Scale
+---@field missing? boolean True for a placeholder of a code the databases do not know
+---@field controller? PlayerIndex In a duel: who controls it
+---@field location? integer In a duel: a Constants.LOCATION value
+---@field sequence? integer In a duel: zone number / position in its pile (0 = bottom)
+---@field position? integer In a duel: a Constants.POSITION value
+---@field owner? PlayerIndex In a duel: who owns it
+---@field rank? integer In a duel: current Rank
+---@field link? integer In a duel: current Link rating
+---@field linkMarker? integer In a duel: current Link arrows
+---@field baseAttack? integer In a duel: base ATK
+---@field baseDefense? integer In a duel: base DEF
+---@field overlay? integer[] In a duel: codes of the Xyz materials attached to it
+---@field counters? {type: integer, count: integer}[] In a duel: counters on it
+---@field status? integer In a duel: status flags (Constants.STATUS.DISABLED = effects negated)
+---@field isPublic? boolean In a duel: a card in the hand that has been revealed
+---@field info? Card In a duel: the database Card of its current code
+---@field originalCode? integer In a duel: the code it had when the duel first saw it
+---@field hidden? boolean A card censored for a network client (its identity removed)
+---@field moveTo fun(self: Card, x: number, y: number, duration?: number, opts?: AnimateOptions): table? Slides the card's sprite to a stage position (x, y = centre)
+---@field rotateTo fun(self: Card, angle: number, duration?: number, opts?: AnimateOptions): table? Turns the sprite (radians)
+---@field fadeTo fun(self: Card, alpha: number, duration?: number, opts?: AnimateOptions): table? Fades the sprite (0..1)
+---@field scaleTo fun(self: Card, factor: number, duration?: number, opts?: AnimateOptions): table? Scales the sprite
+---@field resizeTo fun(self: Card, width: number, height: number, duration?: number, opts?: AnimateOptions): table? Changes the drawn size
+---@field flipTo fun(self: Card, faceDown: boolean, duration?: number, opts?: AnimateOptions): table? Turns the card over on screen
+---@field animate fun(self: Card, props: table, duration?: number, opts?: AnimateOptions): table? Tweens any sprite fields (x, y, w, h, rot, scale, alpha, lift)
+---@field animateSteps fun(self: Card, steps: AnimationStep[], opts?: {onDone?: fun(sprite: Sprite)}) Runs animation steps one after another
+---@field snap fun(self: Card, props: table) Sets sprite fields at once, cancelling their animations
+---@field stopAnimation fun(self: Card) Stops the sprite's animations where they are
+---@field finishAnimation fun(self: Card) Jumps to the end of the sprite's animations
+---@field isAnimating fun(self: Card): boolean? True while the sprite is animating
+---@field screenBounds fun(self: Card): Rect? The sprite's rectangle on the stage
 local Card = {}
 Card.__index = Card
 
@@ -31,19 +81,26 @@ local UNKNOWN_STAT = -2 -- "?" ATK / DEF in the database
 -- Construction
 ----------------------------------------------------------------------------------------------
 
--- Makes a Card out of `fields` (the table itself becomes the card, nothing is copied).
+--- Makes a Card out of `fields` (the table itself becomes the card, nothing is copied).
+---@param fields? table
+---@return Card
 function Card.new(fields)
     return setmetatable(fields or {}, Card)
 end
 
--- Adopts a plain table (decoded from the core or from the network) as a Card. Cards stay as they are.
+--- Adopts a plain table (decoded from the core or from the network) as a Card. Cards stay as they are.
+---@param fields table
+---@return Card
 function Card.wrap(fields)
     if getmetatable(fields) == Card then return fields end
     return setmetatable(fields, Card)
 end
 
--- A card in a duel: `data` is what the core reported (controller, location, position, ...) and `info`
--- the database Card with the printed values.
+--- A card in a duel: `data` is what the core reported (controller, location, position, ...) and `info`
+--- the database Card with the printed values.
+---@param data table
+---@param info? Card
+---@return Card
 function Card.live(data, info)
     data.info = info
     return Card.wrap(data)
@@ -51,8 +108,10 @@ end
 
 local placeholders = {}
 
--- The database Card for a code; for a code the databases do not know, a placeholder Card (missing = true)
--- so callers never have to deal with nil.
+--- The database Card for a code; for a code the databases do not know, a placeholder Card (missing = true)
+--- so callers never have to deal with nil.
+---@param code integer
+---@return Card
 function Card.fromCode(code)
     local card = require("src.engine.db").getCard(code)
     if card then return card end
@@ -74,29 +133,41 @@ end
 -- True when the card type has a type flag. self: the card; flag: a type bit mask from constants.TYPE.
 local function has(self, flag) return band(self.type or 0, flag) ~= 0 end
 
--- True for monster cards.
+--- True for monster cards.
+---@return boolean
 function Card:isMonster() return has(self, TYPE.MONSTER) end
--- True for spell cards.
+--- True for spell cards.
+---@return boolean
 function Card:isSpell() return has(self, TYPE.SPELL) end
--- True for trap cards.
+--- True for trap cards.
+---@return boolean
 function Card:isTrap() return has(self, TYPE.TRAP) end
--- True for Fusion monsters.
+--- True for Fusion monsters.
+---@return boolean
 function Card:isFusion() return has(self, TYPE.FUSION) end
--- True for Synchro monsters.
+--- True for Synchro monsters.
+---@return boolean
 function Card:isSynchro() return has(self, TYPE.SYNCHRO) end
--- True for Xyz monsters.
+--- True for Xyz monsters.
+---@return boolean
 function Card:isXyz() return has(self, TYPE.XYZ) end
--- True for Link monsters.
+--- True for Link monsters.
+---@return boolean
 function Card:isLink() return has(self, TYPE.LINK) end
--- True for Pendulum monsters.
+--- True for Pendulum monsters.
+---@return boolean
 function Card:isPendulum() return has(self, TYPE.PENDULUM) end
--- True for Token cards.
+--- True for Token cards.
+---@return boolean
 function Card:isToken() return has(self, TYPE.TOKEN) end
 
--- Fusion, Synchro, Xyz and Link monsters live in the Extra Deck.
+--- Fusion, Synchro, Xyz and Link monsters live in the Extra Deck.
+---@return boolean
 function Card:isExtraDeck() return has(self, EXTRA_DECK_TYPES) end
 
--- Which colour family a card frame has (a key of Config.COLOR.CARD_TYPE); used when there is no picture.
+--- Which colour family a card frame has (a key of Config.COLOR.CARD_TYPE); used when there is no picture.
+---@param cardType integer Constants.TYPE mask
+---@return "SPELL"|"TRAP"|"LINK"|"XYZ"|"SYNCHRO"|"FUSION"|"RITUAL"|"EFFECT"|"NORMAL"
 function Card.frameKindOf(cardType)
     -- True when a type bit mask has the given flag. typeFlag: the flag (cardType is taken from the enclosing function).
     local function flag(typeFlag) return band(cardType or 0, typeFlag) ~= 0 end
@@ -111,32 +182,37 @@ function Card.frameKindOf(cardType)
     return "NORMAL"
 end
 
--- Frame kind ("SPELL", "XYZ", ...) of this card's type; see Card.frameKindOf.
+--- Frame kind ("SPELL", "XYZ", ...) of this card's type; see Card.frameKindOf.
+---@return "SPELL"|"TRAP"|"LINK"|"XYZ"|"SYNCHRO"|"FUSION"|"RITUAL"|"EFFECT"|"NORMAL"
 function Card:frameKind() return Card.frameKindOf(self.type) end
 
 ----------------------------------------------------------------------------------------------
 -- Text
 ----------------------------------------------------------------------------------------------
 
--- Name to show for the card: its name, or "#code" when the database does not know it.
+--- Name to show for the card: its name, or "#code" when the database does not know it.
+---@return string
 function Card:displayName()
     if self.name and self.name ~= "" then return self.name end
     return "#" .. tostring(self.code)
 end
 
--- "Effect Monster", "Continuous Spell", ...
+--- "Effect Monster", "Continuous Spell", ...
+---@return string
 function Card:kindText()
     return text.cardKind(self.type or 0)
 end
 
--- "Level", "Rank" or "Link": what the level field means for this card.
+--- "Level", "Rank" or "Link": what the level field means for this card.
+---@return "Level"|"Rank"|"Link"
 function Card:levelLabel()
     if self:isLink() then return "Link" end
     if self:isXyz() then return "Rank" end
     return "Level"
 end
 
--- Printed level / rank / link rating of the card (the raw level field without its extra bits).
+--- Printed level / rank / link rating of the card (the raw level field without its extra bits).
+---@return integer
 function Card:levelValue()
     return band(self.level or 0, LEVEL_MASK)
 end
@@ -147,13 +223,17 @@ local function statText(value)
     return tostring(value)
 end
 
--- ATK as text ("?" when unknown).
+--- ATK as text ("?" when unknown).
+---@return string
 function Card:attackText() return statText(self.attack) end
--- DEF as text ("?" when unknown).
+--- DEF as text ("?" when unknown).
+---@return string
 function Card:defenseText() return statText(self.defense) end
 
--- Lines for the card info panel in a duel. `live` is the Card in play when there is one: its current
--- ATK / DEF / level replace the printed ones.
+--- Lines for the card info panel in a duel. `live` is the Card in play when there is one: its current
+--- ATK / DEF / level replace the printed ones.
+---@param live? Card The card in play, for its current values
+---@return string[]
 function Card:statLines(live)
     local lines = { self:kindText() }
     if not self:isMonster() then return lines end
@@ -176,7 +256,8 @@ function Card:statLines(live)
     return lines
 end
 
--- Lines for the info block of the deck editor ("[code]", "Category/", ...).
+--- Lines for the info block of the deck editor ("[code]", "Category/", ...).
+---@return string[]
 function Card:infoBlock()
     local lines = { "[" .. tostring(self.code) .. "]", "Category/", self:kindText() .. " Card" }
     if self:isMonster() then
@@ -192,7 +273,8 @@ function Card:infoBlock()
     return lines
 end
 
--- The effect text with the database's "~" line breaks turned into newlines.
+--- The effect text with the database's "~" line breaks turned into newlines.
+---@return string
 function Card:descriptionText()
     return (((self.desc or ""):gsub("~", "\n")))
 end
@@ -201,19 +283,23 @@ end
 -- State of a card in a duel (controller, location, sequence, position)
 ----------------------------------------------------------------------------------------------
 
--- True when the card lies face down (its position has the face-down flag).
+--- True when the card lies face down (its position has the face-down flag).
+---@return boolean
 function Card:isFaceDown()
     return band(self.position or 0, FACE_DOWN) ~= 0
 end
 
--- A monster lying in defense position (face-up or face-down).
+--- A monster lying in defense position (face-up or face-down).
+---@return boolean
 function Card:isDefense()
     return self.location == LOCATION.MZONE and band(self.position or 0, DEFENSE) ~= 0
 end
 
--- (These duel-state methods only read fields, so they also work as Card.isVisibleTo(plainTable, viewer).)
--- Whether `viewer` (0 or 1) may see which card this is. This is the one place the rules for hidden
--- information live: the board uses it for drawing and the host uses it to censor what it sends.
+--- (These duel-state methods only read fields, so they also work as Card.isVisibleTo(plainTable, viewer).)
+--- Whether `viewer` (0 or 1) may see which card this is. This is the one place the rules for hidden
+--- information live: the board uses it for drawing and the host uses it to censor what it sends.
+---@param viewer PlayerIndex
+---@return boolean
 function Card:isVisibleTo(viewer)
     if self.controller == viewer then return true end
     local location = self.location
@@ -222,14 +308,17 @@ function Card:isVisibleTo(viewer)
     return not Card.isFaceDown(self)
 end
 
--- The database Card of the code this card had when the duel first saw it (before any name change).
--- Falls back to the current code for cards that are not tracked by a duel.
+--- The database Card of the code this card had when the duel first saw it (before any name change).
+--- Falls back to the current code for cards that are not tracked by a duel.
+---@return Card
 function Card:originalInfo()
     return Card.fromCode(self.originalCode or self.code)
 end
 
--- A plain, serializable copy for `viewer`'s client: the same card, or for a card the viewer may not see,
--- a stand-in without its identity (code = 0, hidden = true).
+--- A plain, serializable copy for `viewer`'s client: the same card, or for a card the viewer may not see,
+--- a stand-in without its identity (code = 0, hidden = true).
+---@param viewer PlayerIndex
+---@return table
 function Card:censoredFor(viewer)
     if not Card.isVisibleTo(self, viewer) then
         return {
@@ -257,17 +346,21 @@ end
 local spriteOf = setmetatable({}, { __mode = "k" })
 local highlightOf = setmetatable({}, { __mode = "k" })
 
--- Links a card to the sprite that shows it (nil to unlink). Called by src/ui/board.lua.
+--- Links a card to the sprite that shows it (nil to unlink). Called by src/ui/board.lua.
+---@param card Card
+---@param sprite Sprite|nil
 function Card.attachSprite(card, sprite)
     spriteOf[card] = sprite
 end
 
--- The Sprite that shows this card on the duel screen, or nil.
+--- The Sprite that shows this card on the duel screen, or nil.
+---@return Sprite|nil
 function Card:sprite()
     return spriteOf[self]
 end
 
--- True while the duel screen shows this card with a sprite (hand or field).
+--- True while the duel screen shows this card with a sprite (hand or field).
+---@return boolean
 function Card:isOnScreen()
     return spriteOf[self] ~= nil
 end
@@ -290,8 +383,10 @@ for cardMethod, spriteMethod in pairs(SPRITE_METHODS) do
     end
 end
 
--- Sends the card back to its place on the board (after a script moved, turned or scaled it).
--- duration: seconds (default: the board's usual move time).
+--- Sends the card back to its place on the board (after a script moved, turned or scaled it).
+--- duration: seconds (default: the board's usual move time).
+---@param duration? number Seconds
+---@return table? tween
 function Card:returnToPlace(duration)
     local sprite = spriteOf[self]
     local goal = sprite and sprite.goal -- where the board last placed it
@@ -300,13 +395,16 @@ function Card:returnToPlace(duration)
         duration or require("src.config").BOARD.MOVE_TIME)
 end
 
--- Draws a highlight frame around the card until it is cleared, whatever the current prompt highlights.
--- kind: "selectable", "selected", "target", or nil to go back to the prompt's highlight.
+--- Draws a highlight frame around the card until it is cleared, whatever the current prompt highlights.
+--- kind: "selectable", "selected", "target", or nil to go back to the prompt's highlight.
+---@param kind HighlightKind|nil
 function Card:setHighlight(kind)
     highlightOf[self] = kind
 end
 
--- The highlight a script set on a card, or nil. Used by src/ui/board.lua.
+--- The highlight a script set on a card, or nil. Used by src/ui/board.lua.
+---@param card Card
+---@return HighlightKind|nil
 function Card.highlightOf(card)
     return highlightOf[card]
 end

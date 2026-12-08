@@ -13,9 +13,13 @@
 local Match = require("src.game.match")
 local Field = require("src.engine.field")
 
+---@class SessionModule
 local Session = {}
 
--- Starts a local two-player match on one screen. deckA, deckB: decks ({ main, extra }). Returns the match (a Session).
+--- Starts a local two-player match on one screen. deckA, deckB: decks ({ main, extra }). Returns the match (a Session).
+---@param deckA Deck
+---@param deckB Deck
+---@return Match
 function Session.hotseat(deckA, deckB)
     local match = Match.new({ decks = { deckA, deckB } })
     match:start()
@@ -26,10 +30,23 @@ end
 -- Host: runs the core, plays one seat locally and forwards the other to the client
 ----------------------------------------------------------------------------------------------
 
+---A duel run on this computer with the other seat played over the network.
+---@class HostSession: Session
+---@field match Match
+---@field conn table Connection to the client
+---@field remotePlayer PlayerIndex The client's seat
+---@field sentLog integer Log lines already sent
+---@field requestId integer
+---@field lastRemoteRequest? Request
 local Host = {}
 Host.__index = Host
 
--- Starts a network match as host. conn: connection to the client; hostDeck, clientDeck: decks; hostPlayer: seat of the host (0|1, default 0). Returns the host session.
+--- Starts a network match as host. conn: connection to the client; hostDeck, clientDeck: decks; hostPlayer: seat of the host (0|1, default 0). Returns the host session.
+---@param conn table Connection to the client (src/net)
+---@param hostDeck Deck
+---@param clientDeck Deck
+---@param hostPlayer? PlayerIndex Default 0
+---@return HostSession
 function Session.host(conn, hostDeck, clientDeck, hostPlayer)
     hostPlayer = hostPlayer or 0
     local decks = {}
@@ -141,10 +158,18 @@ end
 -- Client: displays what the host sends and returns the player's decisions
 ----------------------------------------------------------------------------------------------
 
+---This computer's view of a duel run by the host.
+---@class ClientSession: Session
+---@field conn table Connection to the host
+---@field requestId integer
+---@field handle fun(self: ClientSession, message: table) Applies a message from the host
 local Client = {}
 Client.__index = Client
 
--- Creates the client side of a network match. conn: connection to the host; player: the client's seat (0|1).
+--- Creates the client side of a network match. conn: connection to the host; player: the client's seat (0|1).
+---@param conn table Connection to the host (src/net)
+---@param player PlayerIndex
+---@return ClientSession
 function Session.client(conn, player)
     return setmetatable({
         conn = conn, localPlayer = player, version = 0, log = {}, turn = 0, turnPlayer = 0,

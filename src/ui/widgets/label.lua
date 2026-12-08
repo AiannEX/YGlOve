@@ -6,22 +6,52 @@ local UI = require("src.ui.ui")
 local Config = require("src.config")
 local Widget = require("src.ui.widgets.widget")
 
+---@class LabelOptions
+---@field parent? Widget|table|nil
+---@field x? number
+---@field y? number
+---@field w? number
+---@field h? number Default one line
+---@field text? string
+---@field size? number Font size
+---@field color? PaletteColor
+---@field align? "left"|"center"|"right"
+---@field valign? "top"|"middle"|"bottom"
+---@field wrap? boolean Word-wrap inside w
+---@field clip? boolean Cut off overflowing text
+---@field outline? PaletteColor Draw an outline of this colour around the letters
+---@field outlineSize? number
+---@field z? number
+---@field id? string
+
+---@class Label: Widget
+---@field size number
+---@field align? string
+---@field color? PaletteColor
+---@field outline? PaletteColor
+---@field outlineSize? number
+---@field shown? string Text of an outlined label
 local Label = Widget.subclass()
 
 local H_ALIGN = { left = "start", center = "center", right = "end" }
 local V_ALIGN = { top = "start", middle = "center", center = "center", bottom = "end" }
 
--- Converts "left"/"middle"-style names into FlexLove's textAlign table. horizontal, vertical: alignment names.
+--- Converts "left"/"middle"-style names into FlexLove's textAlign table. horizontal, vertical: alignment names.
+---@param horizontal? "left"|"center"|"right"
+---@param vertical? "top"|"middle"|"bottom"
+---@return table
 function Label.alignment(horizontal, vertical)
     return { horizontal = H_ALIGN[horizontal or "left"] or "start", vertical = V_ALIGN[vertical or "top"] or "start" }
 end
 
--- Creates a label. opts: parent, x, y, w, h (pixels; h defaults to one line), text, size (font size),
--- color (palette colour), align ("left"|"center"|"right"), valign ("top"|"middle"|"bottom"),
--- wrap (word-wrap the text inside w), clip (cut off text that overflows the box), outline (palette colour: draws a
--- 1-pixel-step outline of that colour around the letters, like the deck editor headings), outlineSize, z, id.
+--- Creates a label. opts: parent, x, y, w, h (pixels; h defaults to one line), text, size (font size),
+--- color (palette colour), align ("left"|"center"|"right"), valign ("top"|"middle"|"bottom"),
+--- wrap (word-wrap the text inside w), clip (cut off text that overflows the box), outline (palette colour: draws a
+--- 1-pixel-step outline of that colour around the letters, like the deck editor headings), outlineSize, z, id.
+---@param opts LabelOptions
+---@return Label
 function Label.new(opts)
-    local self = setmetatable({}, Label)
+    local self = setmetatable({}, Label) --[[@as Label]]
     self.size = opts.size or Config.FONT.MD
     if opts.outline then return Label.newOutlined(self, opts) end
     self:createElement({
@@ -67,20 +97,23 @@ function Label:drawOutlined()
     love.graphics.printf(self.shown, element.x, element.y, element.width, self.align)
 end
 
--- Replaces the text. text: string (numbers are converted).
+--- Replaces the text. text: string (numbers are converted).
+---@param text string|number
 function Label:setText(text)
     text = tostring(text or "")
     if self.outline then self.shown = text return end
     if self.element:getText() ~= text then self.element:updateText(text) end
 end
 
--- Returns the current text.
+--- Returns the current text.
+---@return string
 function Label:getText()
     if self.outline then return self.shown end
     return self.element:getText()
 end
 
--- Changes the font size. size: pixels (the label keeps its box).
+--- Changes the font size. size: pixels (the label keeps its box).
+---@param size number
 function Label:setSize(size)
     self.size = size
     local element = self.element
@@ -90,7 +123,9 @@ function Label:setSize(size)
     element:updateText(element:getText())
 end
 
--- Changes the text colour. colour: palette entry; alpha: optional opacity.
+--- Changes the text colour. colour: palette entry; alpha: optional opacity.
+---@param colour PaletteColor
+---@param alpha? number
 function Label:setColor(colour, alpha)
     if self.outline then self.color = { colour[1], colour[2], colour[3], alpha or colour[4] or 1 } return end
     self.element.textColor = UI.color(colour, alpha)

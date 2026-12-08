@@ -1,0 +1,128 @@
+---@meta
+-- Shared type declarations for the editor (lua-language-server, the "Lua" extension by sumneko).
+-- The game never loads this file; it only tells the editor what these tables look like.
+-- Module classes (Card, Match, Sprite, Button ...) are declared in their own files.
+
+---@alias PlayerIndex 0|1 The core's number for a player (0 = the first seat).
+---@alias PlayerName "Player1"|"Player2" Match info player: "Player1" is the player who went first.
+---@alias HighlightKind "selectable"|"selected"|"target" A highlight frame around a card.
+---@alias ResponseBytes string A response to the core, built with the Protocol functions (Protocol.command ...).
+---@alias ZoneName "deck"|"hand"|"mzone"|"szone"|"grave"|"banished"|"extra" A zone of a Field snapshot.
+---@alias PaletteColor number[] A colour from Config.COLOR: { r, g, b } or { r, g, b, a }, each 0..1.
+
+---A deck as .ydk files store it.
+---@class Deck
+---@field main integer[] Main Deck card codes
+---@field extra integer[] Extra Deck card codes
+---@field side? integer[] Side Deck card codes
+---@field path? string The .ydk file it was loaded from
+---@field name? string Deck name shown in the menus
+---@field missing? integer How many of its codes the databases do not know
+
+---A card place as the core numbers it.
+---@class Place
+---@field controller PlayerIndex
+---@field location integer A Constants.LOCATION value
+---@field sequence integer Zone number, or position in a pile (0 = the bottom card)
+---@field position? integer A Constants.POSITION value
+
+---A card that a request lets the player choose or use.
+---@class RequestCard: Place
+---@field code integer Card code
+---@field desc? integer Description id of the effect (text.describe(desc, cards.getCard) gives its text)
+---@field mode? integer
+---@field direct? boolean battle `attack` list: the monster can attack directly
+---@field releaseParam? integer
+---@field counters? integer
+
+---What the core asks a player, decoded by Protocol.decodeRequest. Which fields exist depends on `kind`.
+---@class Request
+---@field kind "idle"|"battle"|"effectyn"|"yesno"|"option"|"card"|"unselect"|"chain"|"place"|"disfield"|"position"|"tribute"|"counter"|"sum"|"sort"|"race"|"attribute"|"number"|"announce"|"rps"
+---@field player PlayerIndex Who has to answer
+---@field msgType integer The core message id
+---@field hint? table The last "select" hint the core sent before the request
+---@field summon? RequestCard[] idle: monsters that can be Normal Summoned
+---@field spsummon? RequestCard[] idle: monsters that can be Special Summoned by their own procedure
+---@field reposition? RequestCard[] idle: monsters that can change position
+---@field mset? RequestCard[] idle: monsters that can be Set
+---@field sset? RequestCard[] idle: Spells / Traps that can be Set
+---@field activate? RequestCard[] idle / battle: effects that can be activated
+---@field attack? RequestCard[] battle: monsters that can attack
+---@field toBattle? boolean idle: the Battle Phase can be entered
+---@field toEnd? boolean idle / battle: the turn can be ended
+---@field toMain2? boolean battle: Main Phase 2 can be entered
+---@field canShuffle? boolean idle: the hand can be shuffled
+---@field cards? RequestCard[] card / unselect / tribute / counter / sum / sort: the cards to choose from
+---@field selected? RequestCard[] unselect: the cards chosen so far
+---@field chains? RequestCard[] chain: the effects that can be chained
+---@field forced? boolean chain: one of the effects must be activated
+---@field cancelable? boolean
+---@field finishable? boolean unselect: the selection can be finished now
+---@field min? integer Fewest cards to choose
+---@field max? integer Most cards to choose
+---@field desc? integer yesno / effectyn: description id of the question
+---@field code? integer effectyn / position: the card asked about
+---@field options? integer[] option: description ids of the choices
+---@field count? integer place / race / attribute / counter: how many to choose
+---@field available? integer race / attribute: mask of the allowed choices
+---@field positions? integer position: mask of the allowed Constants.POSITION values
+
+---One link of the current chain (Snapshot.chain).
+---@class ChainLink
+---@field code integer
+---@field loc Place Where the card is
+---@field triggerController PlayerIndex
+---@field triggerLocation integer
+---@field triggerSequence integer
+---@field desc integer Description id of the effect
+---@field info? Card The database Card
+
+---What the duel screen talks to: a local Match, a hosted duel or the client of a remote one (src/game/session.lua).
+---@class Session
+---@field localPlayer? PlayerIndex The player on this screen; nil when one screen plays both seats (hotseat)
+---@field snapshot? Snapshot The field
+---@field request? Request What the local player has to answer, or nil
+---@field waiting? boolean True while the opponent has to act
+---@field notice? string Message about the last response ("That selection is not valid.")
+---@field log string[] The duel log
+---@field turn integer
+---@field turnPlayer PlayerIndex
+---@field phase? integer A Constants.PHASE value
+---@field finished boolean
+---@field winner? integer The winner (0 / 1), 2 for a draw
+---@field revealed? table Cards the opponent just revealed
+---@field disconnected? string Why the connection was lost
+---@field version integer Increases whenever any of the above changes
+---@field match? Match The Match behind a hosted duel
+---@field update fun(self: Session) Polls the network
+---@field respond fun(self: Session, bytes: ResponseBytes): boolean? Answers the pending request
+---@field addLog fun(self: Session, line: string)
+---@field destroy fun(self: Session)
+
+---Options of Sprite:animate and the Card animation methods.
+---@class AnimateOptions
+---@field ease? string A flux easing name ("quadout", "backout", "linear" ...); default Config.ANIM.DEFAULT_EASE
+---@field delay? number Seconds to wait before starting
+---@field onDone? fun(sprite: Sprite) Called when the animation finishes
+
+---One step of Sprite:sequence / card:animateSteps: the fields to animate plus timing.
+---@class AnimationStep
+---@field time? number Seconds the step takes
+---@field ease? string
+---@field delay? number
+---@field call? fun(sprite: Sprite) Called when the step finishes
+---@field x? number
+---@field y? number
+---@field w? number
+---@field h? number
+---@field rot? number
+---@field scale? number
+---@field alpha? number
+---@field lift? number
+
+---A rectangle in stage pixels.
+---@class Rect
+---@field x number
+---@field y number
+---@field w number
+---@field h number

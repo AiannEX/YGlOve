@@ -17,6 +17,19 @@ local text = require("src.engine.text")
 local CardTracker = require("src.game.cardtracker")
 local MatchInfo = require("src.game.matchinfo")
 
+---One duel: runs the core, mirrors the field and keeps the log. Also a Session.
+---@class Match: Session
+---@field duel Duel The raw core duel
+---@field firstPlayer? PlayerIndex The player who took the first turn
+---@field request? Request What the core is asking, or nil
+---@field snapshot Snapshot The field; its Cards are long-lived (the same object follows a card all duel)
+---@field onLog? fun(line: string) Called for every new log line
+---@field tracker CardTracker Follows each card through the duel
+---@field info MatchInfo The table GetMatchInfo returns
+---@field listeners fun(match: Match)[] onChange listeners
+---@field retried? boolean
+---@field hint? table
+---@field lastMessages? table[]
 local Match = {}
 Match.__index = Match
 
@@ -36,8 +49,10 @@ local function zoneName(loc)
     return text.locationNames[loc] or "?"
 end
 
--- Options: decks = { {main=, extra=}, {main=, extra=} }, duel = options table for Duel.new,
--- shuffle = false to keep the decks in file order (default: both main decks are shuffled).
+--- Options: decks = { {main=, extra=}, {main=, extra=} }, duel = options table for Duel.new,
+--- shuffle = false to keep the decks in file order (default: both main decks are shuffled).
+---@param opts {decks: Deck[], duel?: table, shuffle?: boolean}
+---@return Match
 function Match.new(opts)
     local self = setmetatable({}, Match)
     self.duel = Duel.new(opts.duel)
@@ -65,19 +80,20 @@ function Match.new(opts)
     return self
 end
 
--- Adds a line to the duel log (and tells the onLog callback). line: text.
+--- Adds a line to the duel log (and tells the onLog callback). line: text.
+---@param line string
 function Match:addLog(line)
     self.log[#self.log + 1] = line
     if self.onLog then self.onLog(line) end
 end
 
--- Starts the duel and plays on until the first request.
+--- Starts the duel and plays on until the first request.
 function Match:start()
     self.duel:start()
     self:advance()
 end
 
--- Frees the duel.
+--- Frees the duel.
 function Match:destroy()
     self.duel:destroy()
 end
@@ -175,7 +191,8 @@ local function ingest(self, messages)
     return pending
 end
 
--- Runs the core until it needs a response or the duel ends.
+--- Runs the core until it needs a response or the duel ends.
+---@package
 function Match:advance()
     self.version = self.version + 1
     local status, messages = self.duel:run()
@@ -205,8 +222,10 @@ function Match:advance()
     self:changed()
 end
 
--- Sends a response (bytes built with protocol.lua) and advances.
--- Returns false if the core rejected it, in which case the same request stays pending.
+--- Sends a response (bytes built with protocol.lua) and advances.
+--- Returns false if the core rejected it, in which case the same request stays pending.
+---@param bytes ResponseBytes Built with the Protocol functions, or pilot:respond(request)
+---@return boolean accepted
 function Match:respond(bytes)
     local previous = self.request
     self.request, self.retried, self.notice, self.revealed = nil, false, nil, nil
@@ -225,25 +244,31 @@ end
 -- Scripting
 ----------------------------------------------------------------------------------------------
 
--- Refreshes the match info table and tells the onChange listeners that the duel moved on.
+--- Refreshes the match info table and tells the onChange listeners that the duel moved on.
+---@package
 function Match:changed()
     MatchInfo.update(self.info, self)
     for _, listener in ipairs(self.listeners) do listener(self) end
 end
 
--- The match info table (see src/game/matchinfo.lua). It is always the same table: the match updates it in
--- place after every step, so a script can keep the reference.
+--- The match info table (see src/game/matchinfo.lua). It is always the same table: the match updates it in
+--- place after every step, so a script can keep the reference.
+---@return MatchInfo
 function Match:GetMatchInfo()
     return self.info
 end
 
--- The match info entry of one of the match's Cards (the table that also sits in its zone's Cards list), or nil.
+--- The match info entry of one of the match's Cards (the table that also sits in its zone's Cards list), or nil.
+---@param card Card
+---@return CardEntry|nil
 function Match:cardInfo(card)
     return MatchInfo.entryOf(self.info, card)
 end
 
--- Calls listener(match) after every step of the duel (a response, a new request, the end of the duel).
--- Returns a function that removes the listener again.
+--- Calls listener(match) after every step of the duel (a response, a new request, the end of the duel).
+--- Returns a function that removes the listener again.
+---@param listener fun(match: Match)
+---@return fun() remove Removes the listener again
 function Match:onChange(listener)
     self.listeners[#self.listeners + 1] = listener
     return function()

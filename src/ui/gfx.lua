@@ -7,6 +7,8 @@ local Card = require("src.engine.card")
 local files = require("src.engine.files")
 local Config = require("src.config")
 
+---Drawing helpers: fonts, colours, card faces and backs.
+---@class GfxModule
 local gfx = {}
 
 ----------------------------------------------------------------------------------------------
@@ -14,7 +16,9 @@ local gfx = {}
 ----------------------------------------------------------------------------------------------
 
 local fonts = {}
--- Returns the (cached) font of a size. size: font height in pixels; uses Config.FONT.PATH when that file exists.
+--- Returns the (cached) font of a size. size: font height in pixels; uses Config.FONT.PATH when that file exists.
+---@param size number
+---@return love.Font
 function gfx.font(size)
     local font = fonts[size]
     if not font then
@@ -34,12 +38,18 @@ end
 -- Geometry and colour helpers
 ----------------------------------------------------------------------------------------------
 
--- True when a point is inside a rectangle. rect: { x, y, width, h }; x, y: the point (same coordinate space as rect).
+--- True when a point is inside a rectangle. rect: { x, y, width, h }; x, y: the point (same coordinate space as rect).
+---@param rect Rect
+---@param x number
+---@param y number
+---@return boolean
 function gfx.inside(rect, x, y)
     return x >= rect.x and x <= rect.x + rect.w and y >= rect.y and y <= rect.y + rect.h
 end
 
--- Sets the draw colour from a palette entry ({ red, green, b [, a] }); `alpha` overrides the entry's own.
+--- Sets the draw colour from a palette entry ({ red, green, b [, a] }); `alpha` overrides the entry's own.
+---@param color PaletteColor
+---@param alpha? number
 function gfx.color(color, alpha)
     love.graphics.setColor(color[1], color[2], color[3], alpha or color[4] or 1)
 end
@@ -48,7 +58,11 @@ end
 -- Pair every gfx.pushClip with a gfx.popClip. (UI.beginStage makes setScissor work in stage pixels.)
 local clipStack = {}
 
--- x, y, width, height: the clip rectangle in stage pixels.
+--- x, y, width, height: the clip rectangle in stage pixels.
+---@param x number
+---@param y number
+---@param width number
+---@param height number
 function gfx.pushClip(x, y, width, height)
     local clipX, clipY, clipWidth, clipHeight = love.graphics.getScissor()
     clipStack[#clipStack + 1] = { clipX, clipY, clipWidth, clipHeight }
@@ -107,13 +121,17 @@ local function loadImage(path)
     return image
 end
 
--- True when a picture file exists for the code (does not load it).
+--- True when a picture file exists for the code (does not load it).
+---@param code integer
+---@return boolean
 function gfx.hasImage(code)
     if not picIndex then indexPics() end
     return picIndex[tostring(code)] ~= nil
 end
 
--- Returns the card image for a code, or nil when there is none.
+--- Returns the card image for a code, or nil when there is none.
+---@param code integer
+---@return love.Image|nil
 function gfx.cardImage(code)
     local cached = images[code]
     if cached ~= nil then return cached or nil end
@@ -131,7 +149,9 @@ end
 -- Sleeve images are .png/.jpg files in assets/sleeve (assets/pics/sleeve is also read). A sleeve is
 -- referred to by its file name without extension. gfx.setSleeve(name) changes the default back;
 -- gfx.setSleeve(name, player) gives one duelist their own.
-local sleeveImages, sleeveIndex, sleeveNames = {}, nil, nil
+local sleeveImages = {}
+local sleeveIndex ---@type table<string, string> name -> file (nil until indexSleeves runs)
+local sleeveNames ---@type string[]
 local defaultSleeve, playerSleeve = nil, {}
 
 -- Scans the sleeve folder and remembers which card back pictures exist (sleeveIndex / sleeveNames). No parameters.
@@ -155,19 +175,23 @@ local function indexSleeves()
     table.sort(sleeveNames)
 end
 
--- Names of the available sleeves, sorted.
+--- Names of the available sleeves, sorted.
+---@return string[]
 function gfx.sleeves()
     if not sleeveIndex then indexSleeves() end
     return sleeveNames
 end
 
--- Chooses the card back used for drawing. name: sleeve name; player: 0 or 1 for that player only, nil for everyone.
+--- Chooses the card back used for drawing. name: sleeve name; player: 0 or 1 for that player only, nil for everyone.
+---@param name string
+---@param player? PlayerIndex nil = everyone
 function gfx.setSleeve(name, player)
     if player == nil then defaultSleeve = name else playerSleeve[player] = name end
 end
 
 -- Forget the sleeve list and loaded sleeve images (call after adding sleeves at runtime).
 function gfx.refreshSleeves()
+    ---@diagnostic disable-next-line: cast-local-type
     sleeveImages, sleeveIndex, sleeveNames = {}, nil, nil
 end
 
@@ -193,7 +217,9 @@ local function sleeveImage(name)
     return cover or nil
 end
 
--- Sleeve name for a duelist (0/1), or nil for the default.
+--- Sleeve name for a duelist (0/1), or nil for the default.
+---@param player? PlayerIndex
+---@return string|nil
 function gfx.sleeveFor(player)
     return player ~= nil and playerSleeve[player] or nil
 end
@@ -212,7 +238,12 @@ end
 -- Alpha applied by every card draw below (set by gfx.drawCardAt for fades).
 local alpha = 1
 
--- Card back using a sleeve (see gfx.setSleeve); `sleeve` is an optional sleeve name.
+--- Card back using a sleeve (see gfx.setSleeve); `sleeve` is an optional sleeve name.
+---@param x number
+---@param y number
+---@param width number
+---@param height number
+---@param sleeve? string
 function gfx.drawBack(x, y, width, height, sleeve)
     local image = sleeveImage(sleeve)
     if image then
@@ -231,7 +262,12 @@ function gfx.drawBack(x, y, width, height, sleeve)
     love.graphics.ellipse("line", x + width / 2, y + height / 2, width * backStyle.OVAL_W, height * backStyle.OVAL_H)
 end
 
--- Face-up card art; falls back to a coloured text frame when the image is missing.
+--- Face-up card art; falls back to a coloured text frame when the image is missing.
+---@param code integer
+---@param x number
+---@param y number
+---@param width number
+---@param height number
 function gfx.drawFace(code, x, y, width, height)
     local image = gfx.cardImage(code)
     if image then
@@ -254,15 +290,21 @@ function gfx.drawFace(code, x, y, width, height)
     love.graphics.rectangle("line", x, y, width, height, corner, corner)
 end
 
--- Draws a card of size w x h centred at cx, cy. This is the single place a card is rendered, so
--- everything animated (see src/ui/sprite.lua) ends up here.
--- code refers to the card's code (id), used so we know what to draw
--- opts:
---   faceDown   boolean, show the sleeve
---   flip       0..1 animated turn-over (0 = as given by faceDown, 1 = fully flipped over; the
---              card is edge-on at 0.5 and shows the other side past it)
---   rotated    quarter turn (defense position); rotation = angle in radians instead
---   scale, alpha, shadow (offset in pixels), dim (true or 0..1 darkness), sleeve (name)
+--- Draws a card of size w x h centred at cx, cy. This is the single place a card is rendered, so
+--- everything animated (see src/ui/sprite.lua) ends up here.
+--- code refers to the card's code (id), used so we know what to draw
+--- opts:
+---   faceDown   boolean, show the sleeve
+---   flip       0..1 animated turn-over (0 = as given by faceDown, 1 = fully flipped over; the
+---              card is edge-on at 0.5 and shows the other side past it)
+---   rotated    quarter turn (defense position); rotation = angle in radians instead
+---   scale, alpha, shadow (offset in pixels), dim (true or 0..1 darkness), sleeve (name)
+---@param code integer 0 draws a card back
+---@param cx number Centre x
+---@param cy number Centre y
+---@param width number
+---@param height number
+---@param opts? {faceDown?: boolean, flip?: number, rotated?: boolean, rotation?: number, scale?: number, alpha?: number, shadow?: number, dim?: boolean|number, sleeve?: string, opponent?: boolean}
 function gfx.drawCardAt(code, cx, cy, width, height, opts)
     opts = opts or {}
     local down = opts.faceDown or not code or code == 0
@@ -310,13 +352,25 @@ function gfx.outline(x, y, width, height, red, green, blue, lineWidth)
     love.graphics.setLineWidth(1)
 end
 
--- Same, with a colour from Config.COLOR.HIGHLIGHT (SELECTABLE, SELECTED, TARGET).
+--- Same, with a colour from Config.COLOR.HIGHLIGHT (SELECTABLE, SELECTED, TARGET).
+---@param kind "SELECTABLE"|"SELECTED"|"TARGET"
+---@param x number
+---@param y number
+---@param width number
+---@param height number
+---@param lineWidth? number
 function gfx.highlight(kind, x, y, width, height, lineWidth)
     local color = Config.COLOR.HIGHLIGHT[kind]
     gfx.outline(x, y, width, height, color[1], color[2], color[3], lineWidth)
 end
 
--- Small rounded badge with text.
+--- Small rounded badge with text.
+---@param label string
+---@param x number
+---@param y number
+---@param red number
+---@param green number
+---@param blue number
 function gfx.badge(label, x, y, red, green, blue)
     local badgeStyle = Config.UI.BADGE
     local font = gfx.font(badgeStyle.FONT)

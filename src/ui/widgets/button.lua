@@ -8,13 +8,40 @@ local Config = require("src.config")
 local Widget = require("src.ui.widgets.widget")
 local Label = require("src.ui.widgets.label")
 
+---@class ButtonOptions
+---@field parent? Widget|table|nil
+---@field x? number
+---@field y? number
+---@field w number
+---@field h number
+---@field label? string
+---@field size? number Font size
+---@field style? string Key of Config.COLOR.BUTTONS (default "DEFAULT")
+---@field align? "center"|"left"|"right"
+---@field padX? number
+---@field radius? number
+---@field enabled? boolean Default true
+---@field onClick? fun(button: Button)
+---@field z? number
+---@field id? string
+
+---@class Button: Widget
+---@field label string
+---@field enabled boolean
+---@field style string Key of Config.COLOR.BUTTONS
+---@field onClick? fun(button: Button)
+---@field size number Font size
+---@field hovered? boolean
+---@field pressed? boolean
 local Button = Widget.subclass()
 
--- Creates a button. opts: parent, x, y, w, h, label (text), size (font size), style (key of Config.COLOR.BUTTONS),
--- align ("center" default | "left" | "right"), padX (side padding), radius (corner radius),
--- enabled (default true), onClick(button) called on a left click, z, id.
+--- Creates a button. opts: parent, x, y, w, h, label (text), size (font size), style (key of Config.COLOR.BUTTONS),
+--- align ("center" default | "left" | "right"), padX (side padding), radius (corner radius),
+--- enabled (default true), onClick(button) called on a left click, z, id.
+---@param opts ButtonOptions
+---@return Button
 function Button.new(opts)
-    local self = setmetatable({}, Button)
+    local self = setmetatable({}, Button) --[[@as Button]]
     self.style = opts.style or "DEFAULT"
     self.enabled = opts.enabled ~= false
     self.hovered, self.pressed = false, false
@@ -72,7 +99,8 @@ function Button:refresh()
     element.textColor = UI.color(text)
 end
 
--- Enables or disables the button. enabled: boolean.
+--- Enables or disables the button. enabled: boolean.
+---@param enabled boolean
 function Button:setEnabled(enabled)
     enabled = enabled and true or false
     if self.enabled == enabled then return end
@@ -81,19 +109,21 @@ function Button:setEnabled(enabled)
     self:refresh()
 end
 
--- Changes the label text. label: string.
+--- Changes the label text. label: string.
+---@param label string
 function Button:setLabel(label)
     self.label = label or ""
     self.element:updateText(self.label)
 end
 
--- Switches the colour style. style: key of Config.COLOR.BUTTONS.
+--- Switches the colour style. style: key of Config.COLOR.BUTTONS.
+---@param style string
 function Button:setStyle(style)
     self.style = style
     self:refresh()
 end
 
--- Clicks the button as if the mouse had (for tests and keyboard shortcuts); ignored while disabled.
+--- Clicks the button as if the mouse had (for tests and keyboard shortcuts); ignored while disabled.
 function Button:click()
     if self.enabled and self.onClick then self.onClick(self) end
 end

@@ -8,14 +8,21 @@ local Config = require("src.config")
 local Widget = require("src.ui.widgets.widget")
 local Panel = require("src.ui.widgets.panel")
 
+---@class Dialog: Widget
+---@field panel Panel Put the dialog's widgets inside this panel
+---@field w number
+---@field h number
+---@field z number
 local Dialog = Widget.subclass()
 
 local nextZ = 0
 
--- Creates a dialog. opts: w, h (size of the window), parent (stage; optional), onBackdropClick() (called when
--- the dimmed area outside the window is clicked), id.
+--- Creates a dialog. opts: w, h (size of the window), parent (stage; optional), onBackdropClick() (called when
+--- the dimmed area outside the window is clicked), id.
+---@param opts {w: number, h: number, parent?: Widget|table, onBackdropClick?: fun(), id?: string}
+---@return Dialog
 function Dialog.new(opts)
-    local self = setmetatable({}, Dialog)
+    local self = setmetatable({}, Dialog) --[[@as Dialog]]
     local MODAL = Config.MODAL
     nextZ = nextZ + 2
     self.z = Config.UI.DIALOG_Z + nextZ
@@ -42,7 +49,7 @@ function Dialog.new(opts)
     return self
 end
 
--- Removes the dialog and everything in it.
+--- Removes the dialog and everything in it.
 function Dialog:destroy()
     if self.panel then self.panel:destroy() self.panel = nil end
     Widget.destroy(self)

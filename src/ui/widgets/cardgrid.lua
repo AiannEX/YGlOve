@@ -14,25 +14,79 @@ local Config = require("src.config")
 local Widget = require("src.ui.widgets.widget")
 local gfx = require("src.ui.gfx")
 
+---@class CardGridItem
+---@field code integer
+---@field faceDown? boolean
+---@field enabled? boolean
+---@field caption? string
+---@field badge? string
+
+---@class CardGridOptions
+---@field parent? Widget|table|nil
+---@field x? number
+---@field y? number
+---@field w number
+---@field h number
+---@field columns? integer
+---@field cardW number
+---@field cardH number
+---@field pitchX? number
+---@field pitchY? number
+---@field view? Rect Clip rectangle relative to the widget
+---@field origin? {x: number, y: number} Where card 1 sits, relative to the widget
+---@field rows? integer
+---@field snap? boolean Scroll by whole rows
+---@field centerPartial? boolean Centre a last row that is not full
+---@field caption? number Caption height under each card
+---@field scrollbar? {x: number, y: number, w: number, h: number, markerHeight?: number, minThumb?: number, radius?: number, color?: PaletteColor, grab?: number, draggable?: boolean}
+---@field selected? fun(index: integer, item: CardGridItem): boolean
+---@field frame? table Selection frame look
+---@field highlight? string
+---@field onPress? fun(index: integer|nil, button: integer, x: number, y: number, item: CardGridItem|nil)
+---@field drawCard? boolean Always draw the cards themselves (no outline-only look for disabled ones)
+---@field badgeOffset? number
+---@field captionFont? number
+---@field z? number
+---@field id? string
+
+---@class CardGrid: Widget
+---@field items table[]
+---@field scroll number Pixels scrolled from the top
+---@field opts CardGridOptions
+---@field cols integer
+---@field cardW number
+---@field cardH number
+---@field pitchX number
+---@field pitchY number
+---@field captionH number
+---@field view Rect
+---@field origin {x: number, y: number}
+---@field centerPartial? boolean
+---@field faded? integer
+---@field marker? integer
+---@field hoverIndex? integer Item under the mouse
+---@field thumbDrag? table
 local CardGrid = Widget.subclass()
 
--- Creates a grid. opts:
---   parent, x, y, w, h      the widget rectangle (pixels, relative to the parent)
---   columns, cardW, cardH, pitchX, pitchY     grid geometry in pixels
---   view = {x,y,w,h}        clip rectangle relative to the widget (default: the whole widget)
---   origin = {x,y}          position of the first card relative to the widget (default: top-left of the view)
---   rows                    number of fully visible rows (used to decide where a drag may insert; default from view)
---   snap                    scroll only by whole rows (the deck sections do this; the last row stays fully visible)
---   centerPartial           centre a last row that is not full (the deck sections do this)
---   caption                 height of the caption line under each card (0 = none)
---   scrollbar = { x, w, y, markerHeight, minThumb, radius, color, grab, draggable }  (relative to the widget)
---   selected(index, item)   returns true for items that get the selection frame
---   frame = { color, margin, width }   selection frame look
---   highlight               "SELECTABLE"... outline kind drawn around enabled items when onItem is used
---   onPress(index, button, x, y, item)  a mouse button went down on card `index` (nil index = empty space)
---   z, id
+--- Creates a grid. opts:
+---   parent, x, y, w, h      the widget rectangle (pixels, relative to the parent)
+---   columns, cardW, cardH, pitchX, pitchY     grid geometry in pixels
+---   view = {x,y,w,h}        clip rectangle relative to the widget (default: the whole widget)
+---   origin = {x,y}          position of the first card relative to the widget (default: top-left of the view)
+---   rows                    number of fully visible rows (used to decide where a drag may insert; default from view)
+---   snap                    scroll only by whole rows (the deck sections do this; the last row stays fully visible)
+---   centerPartial           centre a last row that is not full (the deck sections do this)
+---   caption                 height of the caption line under each card (0 = none)
+---   scrollbar = { x, w, y, markerHeight, minThumb, radius, color, grab, draggable }  (relative to the widget)
+---   selected(index, item)   returns true for items that get the selection frame
+---   frame = { color, margin, width }   selection frame look
+---   highlight               "SELECTABLE"... outline kind drawn around enabled items when onItem is used
+---   onPress(index, button, x, y, item)  a mouse button went down on card `index` (nil index = empty space)
+---   z, id
+---@param opts CardGridOptions
+---@return CardGrid
 function CardGrid.new(opts)
-    local self = setmetatable({}, CardGrid)
+    local self = setmetatable({}, CardGrid) --[[@as CardGrid]]
     self.opts = opts
     self.items = {}
     self.scroll = 0
@@ -59,18 +113,21 @@ end
 -- Items and scrolling
 ----------------------------------------------------------------------------------------------
 
--- Replaces the cards shown. items: array of tables with .code (Card objects work as they are).
+--- Replaces the cards shown. items: array of tables with .code (Card objects work as they are).
+---@param items CardGridItem[]|Card[]
 function CardGrid:setItems(items)
     self.items = items or {}
     self:setScroll(self.scroll)
 end
 
--- Number of rows the items fill.
+--- Number of rows the items fill.
+---@return integer
 function CardGrid:rowCount()
     return math.ceil(#self.items / self.cols)
 end
 
--- Furthest the grid can scroll, in pixels.
+--- Furthest the grid can scroll, in pixels.
+---@return number
 function CardGrid:maxScroll()
     if self.opts.snap then
         return math.max(0, (self:rowCount() - self:visibleRows()) * self.pitchY)
@@ -79,18 +136,22 @@ function CardGrid:maxScroll()
     return math.max(0, contentH - self.view.h)
 end
 
--- Scrolls to `pixels` from the top (clamped to the content).
+--- Scrolls to `pixels` from the top (clamped to the content).
+---@param pixels number
 function CardGrid:setScroll(pixels)
     self.scroll = math.max(0, math.min(pixels or 0, self:maxScroll()))
 end
 
--- Scrolls by a number of pixels (positive = down).
+--- Scrolls by a number of pixels (positive = down).
+---@param pixels number
 function CardGrid:scrollBy(pixels) self:setScroll(self.scroll + pixels) end
 
--- Scrolls by whole rows (positive = down); used by the mouse wheel of deck sections.
+--- Scrolls by whole rows (positive = down); used by the mouse wheel of deck sections.
+---@param rows integer
 function CardGrid:scrollRows(rows) self:setScroll(self.scroll + rows * self.pitchY) end
 
--- Scrolls so that item `index` is inside the view, moving by whole rows.
+--- Scrolls so that item `index` is inside the view, moving by whole rows.
+---@param index integer
 function CardGrid:ensureVisible(index)
     local row = math.floor((index - 1) / self.cols)
     local top = row * self.pitchY
@@ -102,12 +163,15 @@ function CardGrid:ensureVisible(index)
     end
 end
 
--- How many rows fit in the view.
+--- How many rows fit in the view.
+---@return integer
 function CardGrid:visibleRows()
     return self.opts.rows or math.max(1, math.floor(self.view.h / self.pitchY))
 end
 
--- Index of the first and the last item that are (at least partly) inside the view.
+--- Index of the first and the last item that are (at least partly) inside the view.
+---@return integer first
+---@return integer last
 function CardGrid:visibleRange()
     local firstRow = math.max(0, math.floor((self.scroll - (self.origin.y - self.view.y)) / self.pitchY))
     local lastRow = math.floor((self.scroll + self.view.h - (self.origin.y - self.view.y) - 1) / self.pitchY)
@@ -120,7 +184,9 @@ end
 -- Geometry
 ----------------------------------------------------------------------------------------------
 
--- Rectangle (stage pixels) of item `index`, whether visible or not. Returns { x, y, w, h }.
+--- Rectangle (stage pixels) of item `index`, whether visible or not. Returns { x, y, w, h }.
+---@param index integer
+---@return Rect
 function CardGrid:slotRect(index)
     local element = self.element
     local row, col = math.floor((index - 1) / self.cols), (index - 1) % self.cols
@@ -137,13 +203,17 @@ function CardGrid:slotRect(index)
     }
 end
 
--- The view rectangle in stage pixels.
+--- The view rectangle in stage pixels.
+---@return Rect
 function CardGrid:viewRect()
     local element = self.element
     return { x = element.x + self.view.x, y = element.y + self.view.y, w = self.view.w, h = self.view.h }
 end
 
--- Item under a stage point, or nil. Only the part of a card inside the view counts.
+--- Item under a stage point, or nil. Only the part of a card inside the view counts.
+---@param x number
+---@param y number
+---@return integer|nil
 function CardGrid:indexAt(x, y)
     if not self.element or not gfx.inside(self:viewRect(), x, y) then return nil end
     local first, last = self:visibleRange()
@@ -152,8 +222,11 @@ function CardGrid:indexAt(x, y)
     end
 end
 
--- Where a card dropped at (x, y) would be inserted: before the nearest card when the point is on its left
--- half, after it on the right half; the empty slot after the last card counts too.
+--- Where a card dropped at (x, y) would be inserted: before the nearest card when the point is on its left
+--- half, after it on the right half; the empty slot after the last card counts too.
+---@param x number
+---@param y number
+---@return integer
 function CardGrid:insertIndexAt(x, y)
     local first, last = self:visibleRange()
     local best, bestRect, bestDistance
@@ -208,10 +281,12 @@ end
 -- Marks
 ----------------------------------------------------------------------------------------------
 
--- Fades the card at `index` (the source of a drag); nil clears it.
+--- Fades the card at `index` (the source of a drag); nil clears it.
+---@param index integer|nil
 function CardGrid:setFaded(index) self.faded = index end
 
--- Shows the insertion bar before card `index`; nil hides it.
+--- Shows the insertion bar before card `index`; nil hides it.
+---@param index integer|nil
 function CardGrid:setMarker(index) self.marker = index end
 
 ----------------------------------------------------------------------------------------------
@@ -224,7 +299,7 @@ function CardGrid:handleEvent(event)
     local x, y, button = event.x, event.y, event.button or 1
     local track, thumb = self:scrollbar()
     local scrollbar = self.opts.scrollbar
-    if track and thumb and button == 1 and (scrollbar.draggable ~= false) then
+    if scrollbar and track and thumb and button == 1 and (scrollbar.draggable ~= false) then
         local grab = scrollbar.grab or 0
         if gfx.inside({ x = track.x - grab, y = track.y, w = track.w + grab * 2, h = track.h }, x, y) then
             self.thumbDrag = { offset = (y >= thumb.y and y <= thumb.y + thumb.h) and (y - thumb.y) or thumb.h / 2 }
@@ -242,7 +317,7 @@ end
 -- Moves the scroll position so the thumb follows stage y.
 function CardGrid:dragThumbTo(y)
     local track, thumb = self:scrollbar()
-    if not thumb then return end
+    if not track or not thumb then return end
     local range = track.h - thumb.h
     if range <= 0 then return end
     local top = y - (self.thumbDrag and self.thumbDrag.offset or thumb.h / 2) - track.y
@@ -258,7 +333,10 @@ function CardGrid:update(mx, my, blocked)
     self.hoverIndex = (not blocked and not self.thumbDrag) and self:indexAt(mx, my) or nil
 end
 
--- True when the stage point is inside the grid's whole rectangle (not only the card area).
+--- True when the stage point is inside the grid's whole rectangle (not only the card area).
+---@param x number
+---@param y number
+---@return boolean
 function CardGrid:contains(x, y)
     local element = self.element
     return element ~= nil and x >= element.x and x <= element.x + element.width and y >= element.y and y <= element.y + element.height
@@ -316,7 +394,7 @@ function CardGrid:draw()
 
     local scrollbar = options.scrollbar
     local _, thumb = self:scrollbar()
-    if thumb then
+    if scrollbar and thumb then
         gfx.color(scrollbar.color or Config.COLOR.DECKEDIT.SCROLLBAR)
         love.graphics.rectangle("fill", thumb.x, thumb.y, thumb.w, thumb.h, scrollbar.radius or 0, scrollbar.radius or 0)
     end

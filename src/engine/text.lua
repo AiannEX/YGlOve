@@ -1,12 +1,19 @@
 -- Human-readable text: EDOPro's strings.conf (optional) plus names for common constants.
 local Constants = require("src.engine.constants")
 
+---@class TextModule
+---@field locationNames table<integer, string> Constants.LOCATION value -> "Hand", "Graveyard" ...
+---@field phaseNames table<integer, string> Constants.PHASE value -> "Main Phase 1" ...
+---@field attributeNames {[1]: integer, [2]: string}[]
+---@field raceNames {[1]: integer, [2]: string}[]
 local text = {}
 
 local system = {}
 local loaded = false
 
--- Loads strings.conf (system texts). path: file path, default assets/strings.conf.
+--- Loads strings.conf (system texts). path: file path, default assets/strings.conf.
+---@param path? string Default assets/strings.conf
+---@return boolean loaded
 function text.load(path)
     path = path or "assets/strings.conf"
     loaded = true
@@ -20,7 +27,9 @@ function text.load(path)
     return true
 end
 
--- System text with an id, or nil. id: number from strings.conf.
+--- System text with an id, or nil. id: number from strings.conf.
+---@param id integer
+---@return string|nil
 function text.system(id)
     if not loaded then text.load() end
     return system[id]
@@ -29,9 +38,12 @@ end
 -- Card string ids are packed as EDOPro's aux.Stringid builds them: (card code << 20) | string index.
 local STRING_ID_SHIFT = 2 ^ 20
 
--- Resolves an effect/prompt description id. Ids below 2^20 are system strings (strings.conf); larger ones
--- encode (card code << 20 | string index) and point at a card's own strN text.
--- `lookup(code)` must return a card table with a `strings` array (db.getCard).
+--- Resolves an effect/prompt description id. Ids below 2^20 are system strings (strings.conf); larger ones
+--- encode (card code << 20 | string index) and point at a card's own strN text.
+--- `lookup(code)` must return a card table with a `strings` array (db.getCard).
+---@param desc integer|nil Description id (request.activate[i].desc, request.desc ...)
+---@param lookup? fun(code: integer): Card|nil Usually ygo.cards.getCard
+---@return string|nil
 function text.describe(desc, lookup)
     if not desc or desc == 0 then return nil end
     if desc < STRING_ID_SHIFT then return text.system(desc) end
@@ -81,17 +93,23 @@ text.raceNames = {
     { 0x800000, "Wyrm" }, { 0x1000000, "Cyberse" }, { 0x2000000, "Illusion" },
 }
 
--- Race masks are 64-bit, so only the low 32 bits are matched here.
+--- Race masks are 64-bit, so only the low 32 bits are matched here.
+---@param value integer Constants.ATTRIBUTE mask
+---@return string
 function text.attributes(value)
     return table.concat(maskNames(value, text.attributeNames), "/")
 end
 
--- Monster type names ("Warrior/Spellcaster") for a race mask. value: 64-bit race mask.
+--- Monster type names ("Warrior/Spellcaster") for a race mask. value: 64-bit race mask.
+---@param value integer Monster type mask
+---@return string
 function text.races(value)
     return table.concat(maskNames(value % 4294967296, text.raceNames), "/")
 end
 
--- Short card-kind label such as "Effect Monster", "Quick-Play Spell" or "Continuous Trap".
+--- Short card-kind label such as "Effect Monster", "Quick-Play Spell" or "Continuous Trap".
+---@param cardType integer Constants.TYPE mask
+---@return string
 function text.cardKind(cardType)
     local band = require("bit").band
     local TYPE = Constants.TYPE

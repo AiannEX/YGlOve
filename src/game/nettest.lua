@@ -36,7 +36,7 @@ return function(steps, opts)
 
     -- Counts cards of the host that the client can see although they should be hidden (hand, face-down cards).
     local function checkPrivacy()
-        local snap = clientSession.snapshot
+        local snap = assert(clientSession.snapshot)
         local hostSeat = hostSession.localPlayer
         for _, card in ipairs(snap.players[hostSeat].hand) do
             if card.code ~= 0 then leaks = leaks + 1 end

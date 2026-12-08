@@ -17,6 +17,13 @@ local Field = require("src.engine.field")
 local Sprite = require("src.ui.sprite")
 local Card = require("src.engine.card")
 
+---Draws the duel field and animates its cards.
+---@class Board
+---@field sprites Sprite[] Sprites of the cards in the hands and on the field
+---@field spriteOf table<Card, Sprite>
+---@field ghosts Sprite[] Sprites of cards that left, still fading out
+---@field snapshot? Snapshot The snapshot drawn last
+---@field viewer? PlayerIndex
 local Board = {}
 Board.__index = Board
 
@@ -39,7 +46,8 @@ Board.MOVE_TIME = BOARD.MOVE_TIME
 Board.FLIP_TIME = BOARD.FLIP_TIME
 Board.NUDGE_TIME = BOARD.NUDGE_TIME
 
--- Creates an empty board (no targets, sprites or ghosts yet). Returns the Board object.
+--- Creates an empty board (no targets, sprites or ghosts yet). Returns the Board object.
+---@return Board
 function Board.new()
     return setmetatable({ targets = {}, sprites = {}, ghosts = {}, spriteOf = {} }, Board)
 end
@@ -358,7 +366,7 @@ function Board:reconcile(entries, snapshot, viewer)
 
     local claimed, bySlot, byCard = {}, {}, {}
     for _, sprite in ipairs(old) do
-        local slot = sprite.slot
+        local slot = sprite.slot --[[@as Place]] -- every sprite on the board has been placed
         bySlot[slotKey(slot.controller, slot.location, slot.sequence)] = sprite
     end
 
@@ -507,17 +515,25 @@ end
 -- Draw
 ----------------------------------------------------------------------------------------------
 
--- ctx: cardState(card) -> "selectable"|"selected"|"target"|nil, zoneState(controller, location, sequence),
---      pileState(controller, location) -> "selectable"|nil (a pile holding a card the player can act with)
+---How the current prompt wants the board highlighted (all optional).
+---@class BoardContext
+---@field cardState? fun(card: Card): HighlightKind|nil
+---@field zoneState? fun(controller: PlayerIndex, location: integer, sequence: integer): HighlightKind|nil
+---@field pileState? fun(controller: PlayerIndex, location: integer): HighlightKind|nil A pile holding a card the player can act with
+
+--- Draws the whole field: zones, piles and the card sprites. viewer is shown at the bottom.
+---@param snapshot Snapshot
+---@param viewer PlayerIndex
+---@param ctx? BoardContext
 function Board:draw(snapshot, viewer, ctx)
     self.targets = {}
     ctx = ctx or {}
     -- No-op default card-state callback (no highlighting).
-    local cardState = ctx.cardState or function() end
+    local cardState = ctx.cardState or function(_card) end
     -- No-op default zone-state callback (no highlighting).
-    local zoneState = ctx.zoneState or function() end
+    local zoneState = ctx.zoneState or function(_controller, _location, _sequence) end
     -- No-op default pile-state callback (no highlighting).
-    local pileState = ctx.pileState or function() end
+    local pileState = ctx.pileState or function(_controller, _location) end
 
     local entries = self:layout(snapshot, viewer, cardState)
     if snapshot ~= self.snapshot or viewer ~= self.viewer then
@@ -593,7 +609,7 @@ function Board:hit(x, y)
     return pileHit or zoneHit
 end
 
--- Skips every running card animation (e.g. before taking a screenshot).
+--- Skips every running card animation (e.g. before taking a screenshot).
 function Board:finishAnimations()
     for _, sprite in ipairs(self.sprites) do sprite:finish() end
     for _, ghost in ipairs(self.ghosts) do ghost:finish() end

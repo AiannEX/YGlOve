@@ -8,6 +8,8 @@
 -- Change a number here and every screen that uses it follows. Fonts: drop a .ttf at Config.FONT.PATH to replace
 -- LÖVE's built-in font everywhere.
 
+---Look and layout numbers (SCREEN, FONT, COLOR, BOARD, DUEL ...).
+---@class Config
 local Config = {}
 
 -- Makes a colour table from 0-255 values. red, green, blue: red/green/blue 0..255; alpha: optional alpha 0..1. Returns { red, green, blue, a } in 0..1.

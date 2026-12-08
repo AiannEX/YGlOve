@@ -14,6 +14,8 @@ local Card = require("src.engine.card")
 
 local LOCATION = Constants.LOCATION
 
+---@class CardTracker
+---@field cards Card[] The Cards of the last snapshot
 local CardTracker = {}
 CardTracker.__index = CardTracker
 
@@ -30,12 +32,14 @@ local OTHER_LOCATION_PENALTY = 100
 local OTHER_CONTROLLER_PENALTY = 1000
 local MAX_OFF_FIELD = 60 -- cards remembered while out of play (Xyz materials, tokens that left)
 
--- Creates an empty tracker (no cards seen yet).
+--- Creates an empty tracker (no cards seen yet).
+---@return CardTracker
 function CardTracker.new()
     return setmetatable({ cards = {}, offField = {}, pending = {} }, CardTracker)
 end
 
--- Remembers a decoded core event that moves cards. event: Protocol.decodeEvent result.
+--- Remembers a decoded core event that moves cards. event: Protocol.decodeEvent result.
+---@param event table A decoded core event
 function CardTracker:observe(event)
     if TRACKED_EVENTS[event.name] then self.pending[#self.pending + 1] = event end
 end
@@ -136,7 +140,8 @@ local function refresh(card, fields)
     return card
 end
 
--- Puts the long-lived Cards in place of the fresh card tables of a Field snapshot (see Snapshot:mapCards).
+--- Puts the long-lived Cards in place of the fresh card tables of a Field snapshot (see Snapshot:mapCards).
+---@param snapshot Snapshot
 function CardTracker:adopt(snapshot)
     local model = self:replay()
     local fresh = {}

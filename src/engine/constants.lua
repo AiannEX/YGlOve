@@ -3,6 +3,8 @@
 local ffi = require("ffi")
 local bit = require("bit")
 
+---Rules numbers of the core (LOCATION, POSITION, TYPE ...).
+---@class Constants
 local Constants = {}
 
 Constants.LOCATION = {
@@ -74,6 +76,8 @@ Constants.DUEL = {
 function Constants.flags(...)
     local result = 0ULL
     for i = 1, select("#", ...) do
+        -- (LuaJIT's bit functions accept 64-bit cdata, the editor's type for them does not)
+        ---@diagnostic disable-next-line: param-type-mismatch
         result = bit.bor(result, ffi.cast("uint64_t", (select(i, ...))))
     end
     return result
