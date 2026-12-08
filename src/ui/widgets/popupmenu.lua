@@ -1,9 +1,9 @@
 -- PopupMenu: a small list of buttons that appears next to the mouse (the card action menu in the duel).
 -- Clicking anywhere outside it closes it.
---   local m = PopupMenu.new({ x = mx, y = my, options = { { label = "Normal Summon", value = response } },
+--   local menu = PopupMenu.new({ x = mx, y = my, options = { { label = "Normal Summon", value = response } },
 --                             onChoose = function(value, option) end, onClose = function() end })
 local UI = require("src.ui.ui")
-local K = require("src.engine.luaconstants")
+local Config = require("src.config")
 local Widget = require("src.ui.widgets.widget")
 local Panel = require("src.ui.widgets.panel")
 local Button = require("src.ui.widgets.button")
@@ -14,15 +14,15 @@ local PopupMenu = Widget.subclass()
 -- onChoose(value, option), onClose() called when it is dismissed without a choice.
 function PopupMenu.new(opts)
     local self = setmetatable({}, PopupMenu)
-    local M = K.PROMPT.MENU
+    local menuStyle = Config.PROMPT.MENU
     self.opts = opts
-    local w = M.W
-    local h = #opts.options * M.ROW_H + M.PAD * 2
-    local x = math.min(opts.x, UI.W - w - M.SCREEN_MARGIN)
-    local y = math.max(M.SCREEN_MARGIN, math.min(opts.y - h / 2, UI.H - h - M.SCREEN_MARGIN))
+    local width = menuStyle.W
+    local height = #opts.options * menuStyle.ROW_H + menuStyle.PAD * 2
+    local x = math.min(opts.x, UI.W - width - menuStyle.SCREEN_MARGIN)
+    local y = math.max(menuStyle.SCREEN_MARGIN, math.min(opts.y - height / 2, UI.H - height - menuStyle.SCREEN_MARGIN))
     -- the catcher covers the screen so that any click outside the menu dismisses it
     self:createElement({
-        x = 0, y = 0, width = UI.W, height = UI.H, z = K.UI.POPUP_Z,
+        x = 0, y = 0, width = UI.W, height = UI.H, z = Config.UI.POPUP_Z,
         -- Backdrop events: any press outside the menu closes it. event: the FlexLove event table.
         onEvent = function(_, event)
             if event.type == "press" or event.type == "click" then
@@ -30,14 +30,14 @@ function PopupMenu.new(opts)
             end
         end,
     })
-    self.panel = Panel.standard({ parent = self.element, x = x, y = y, w = w, h = h, alpha = M.ALPHA, z = K.UI.POPUP_Z })
+    self.panel = Panel.standard({ parent = self.element, x = x, y = y, w = width, h = height, alpha = menuStyle.ALPHA, z = Config.UI.POPUP_Z })
     -- The menu panel itself swallows mouse events so clicks on it do not reach the backdrop.
     self.panel.element.onEvent = function() end
     self.buttons = {}
     for i, option in ipairs(opts.options) do
         self.buttons[i] = Button.new({
-            parent = self.panel, x = M.PAD, y = M.PAD + (i - 1) * M.ROW_H, w = w - M.PAD * 2, h = M.ROW_H - M.ROW_GAP,
-            label = option.label, size = M.FONT, enabled = option.enabled ~= false, z = K.UI.POPUP_Z,
+            parent = self.panel, x = menuStyle.PAD, y = menuStyle.PAD + (i - 1) * menuStyle.ROW_H, w = width - menuStyle.PAD * 2, h = menuStyle.ROW_H - menuStyle.ROW_GAP,
+            label = option.label, size = menuStyle.FONT, enabled = option.enabled ~= false, z = Config.UI.POPUP_Z,
             -- Button click: closes the menu and reports the chosen option through opts.onChoose(value, option).
             onClick = function()
                 self:destroy()

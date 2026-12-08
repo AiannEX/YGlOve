@@ -1,18 +1,16 @@
 -- Headless self-test: plays a duel with the autopilot and prints a summary.
 -- Run with:  love . --smoke [steps] [deck.ydk]
-local engine = require("src.engine.core")
-local text = require("src.engine.text")
+local ygo = require("src.yglove")
 local ydk = require("src.engine.ydk")
 local Match = require("src.game.match")
 local Autopilot = require("src.game.autopilot")
-local P = require("src.engine.protocol")
+local Protocol = require("src.engine.protocol")
 local db = require("src.engine.db")
 
 -- Entry point of the headless smoke test: plays a duel with the auto pilot. steps: max loop iterations (default 300), deckPath: optional deck file.
 return function(steps, deckPath)
     steps = steps or 300
-    engine.init()
-    text.load()
+    ygo.loadCardData()
 
     local files = ydk.list()
     deckPath = deckPath or files[1]
@@ -43,8 +41,8 @@ return function(steps, deckPath)
             retries = retries + 1
             retryKinds[request.kind] = (retryKinds[request.kind] or 0) + 1
             if retries <= 3 then
-                -- Replaces each byte of the response string with two hex digits. c: single character.
-                local hex = pilot:respond(request):gsub(".", function(c) return ("%02x"):format(c:byte()) end)
+                -- Replaces each byte of the response string with two hex digits. character: single character.
+                local hex = pilot:respond(request):gsub(".", function(character) return ("%02x"):format(character:byte()) end)
                 print("rejected", request.kind, "forced=" .. tostring(request.forced), "n=" .. #(request.chains or {}), hex)
             end
             -- a rejected response leaves the request pending; answer it passively to keep going
@@ -57,15 +55,15 @@ return function(steps, deckPath)
     print(("steps=%d retries=%d turn=%d finished=%s"):format(played, retries, match.turn, tostring(match.finished)))
     if not match.request and not match.finished then
         local types = {}
-        for i, m in ipairs(match.lastMessages) do types[i] = P.NAMES[m.type] or m.type end
+        for i, message in ipairs(match.lastMessages) do types[i] = Protocol.NAMES[message.type] or message.type end
         print("STALLED after messages: " .. table.concat(types, ", "))
     end
     for kind, count in pairs(kinds) do print("  " .. kind, count, "rejected: " .. (retryKinds[kind] or 0)) end
     local snap = match.snapshot
-    for p = 0, 1 do
-        local s = snap.players[p]
+    for playerIndex = 0, 1 do
+        local playerState = snap.players[playerIndex]
         print(("P%d lp=%d deck=%d hand=%d grave=%d extra=%d"):format(
-            p + 1, s.lp, #s.deck, #s.hand, #s.grave, #s.extra))
+            playerIndex + 1, playerState.lp, #playerState.deck, #playerState.hand, #playerState.grave, #playerState.extra))
     end
     print("-- last requests --")
     for _, line in ipairs(recent) do print(line) end

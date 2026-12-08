@@ -53,47 +53,47 @@ function Host:addLog(line) self.match:addLog(line) end
 
 -- Copies the match state into the session fields and pushes the client's view to it.
 function Host:sync()
-    local m = self.match
+    local match = self.match
     self.version = self.version + 1
-    self.snapshot = m.snapshot
-    self.turn, self.turnPlayer, self.phase = m.turn, m.turnPlayer, m.phase
-    self.finished, self.winner = m.finished, m.winner
+    self.snapshot = match.snapshot
+    self.turn, self.turnPlayer, self.phase = match.turn, match.turnPlayer, match.phase
+    self.finished, self.winner = match.finished, match.winner
 
-    local request = m.request
+    local request = match.request
     if request and request.player == self.localPlayer then
-        self.request, self.waiting, self.notice = request, false, m.notice
+        self.request, self.waiting, self.notice = request, false, match.notice
     else
         self.request, self.waiting, self.notice = nil, request ~= nil, nil
     end
-    self.revealed = (m.revealed and m.revealed.player == self.localPlayer) and m.revealed or nil
+    self.revealed = (match.revealed and match.revealed.player == self.localPlayer) and match.revealed or nil
     self:publish()
 end
 
 -- Publishes the current state and request to the client: the snapshot (hidden info removed) and what it must answer.
 function Host:publish()
     if self.conn.closed then return end
-    local m = self.match
-    local request = m.request
+    local match = self.match
+    local request = match.request
     local forRemote = request and request.player == self.remotePlayer
 
     if forRemote and request ~= self.lastRemoteRequest then self.requestId = self.requestId + 1 end
     self.lastRemoteRequest = forRemote and request or nil
 
     local newLog = {}
-    for i = self.sentLog + 1, #m.log do newLog[#newLog + 1] = m.log[i] end
-    self.sentLog = #m.log
+    for i = self.sentLog + 1, #match.log do newLog[#newLog + 1] = match.log[i] end
+    self.sentLog = #match.log
 
     self.conn:send({
         t = "state",
         id = self.requestId,
-        snapshot = m.snapshot:forViewer(self.remotePlayer),
+        snapshot = match.snapshot:forViewer(self.remotePlayer),
         log = newLog,
-        turn = m.turn, turnPlayer = m.turnPlayer, phase = m.phase,
-        finished = m.finished, winner = m.winner,
+        turn = match.turn, turnPlayer = match.turnPlayer, phase = match.phase,
+        finished = match.finished, winner = match.winner,
         request = forRemote and request or nil,
         waiting = (request ~= nil) and not forRemote,
-        notice = forRemote and m.notice or nil,
-        revealed = (m.revealed and m.revealed.player == self.remotePlayer) and m.revealed or nil,
+        notice = forRemote and match.notice or nil,
+        revealed = (match.revealed and match.revealed.player == self.remotePlayer) and match.revealed or nil,
     })
 end
 

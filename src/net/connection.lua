@@ -36,9 +36,9 @@ end
 
 -- Advances a pending connect. Returns true when connected (or never pending).
 function Connection:connected()
-    local p = self.pending
-    if not p then return not self.closed end
-    local ok, err = self.socket:connect(p.host, p.port)
+    local pending = self.pending
+    if not pending then return not self.closed end
+    local ok, err = self.socket:connect(pending.host, pending.port)
     if ok or err == "already connected" then
         self.pending = nil
         self.lastReceived = socket.gettime()
@@ -46,7 +46,7 @@ function Connection:connected()
     end
     if err ~= "timeout" and err ~= "Operation already in progress" and err ~= "Operation would block" then
         self:fail("Could not connect: " .. tostring(err))
-    elseif socket.gettime() > p.deadline then
+    elseif socket.gettime() > pending.deadline then
         self:fail("Could not connect: timed out")
     end
     return false
@@ -72,8 +72,8 @@ end
 function Connection:flush()
     if self.closed or self.pending or #self.outbuf == 0 then return end
     local sent, err, partial = self.socket:send(self.outbuf)
-    local n = sent or partial
-    if n and n > 0 then self.outbuf = self.outbuf:sub(n + 1) end
+    local sentCount = sent or partial
+    if sentCount and sentCount > 0 then self.outbuf = self.outbuf:sub(sentCount + 1) end
     if not sent and err ~= "timeout" then self:fail("Connection lost") end
 end
 
@@ -81,9 +81,9 @@ end
 function Connection:send(message)
     if self.closed then return end
     local payload = serialize.encode(message)
-    local n = #payload
-    local header = string.char(math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256,
-        math.floor(n / 256) % 256, n % 256)
+    local sentCount = #payload
+    local header = string.char(math.floor(sentCount / 16777216) % 256, math.floor(sentCount / 65536) % 256,
+        math.floor(sentCount / 256) % 256, sentCount % 256)
     self.outbuf = self.outbuf .. header .. payload
     self:flush()
 end
@@ -118,8 +118,8 @@ function Connection:poll()
     end
 
     while #self.inbuf >= 4 do
-        local a, b, c, d = self.inbuf:byte(1, 4)
-        local length = a * 16777216 + b * 65536 + c * 256 + d
+        local byte1, byte2, byte3, byte4 = self.inbuf:byte(1, 4)
+        local length = byte1 * 16777216 + byte2 * 65536 + byte3 * 256 + byte4
         if length > MAX_FRAME then
             self:fail("Protocol error: oversized message")
             break

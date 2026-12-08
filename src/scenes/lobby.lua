@@ -1,7 +1,7 @@
 -- Waiting room for network duels: hosting (waiting for a player) or joining (connecting).
 local Lobby = require("src.net.lobby")
 local UI = require("src.ui.ui")
-local K = require("src.engine.luaconstants")
+local Config = require("src.config")
 local Label = require("src.ui.widgets.label")
 local Button = require("src.ui.widgets.button")
 
@@ -19,22 +19,22 @@ function Scene.new(switch, mode, deck, address, port)
     end
     self.port = port
 
-    local S = K.LOBBY
-    local textX, textW = S.TEXT_MARGIN, UI.W - S.TEXT_MARGIN * 2
-    self.stage = UI.newStage("lobby", K.COLOR.BACKGROUND)
-    Label.new({ parent = self.stage, x = 0, y = S.TITLE_Y, w = UI.W, text = mode == "host" and "Hosting" or "Joining",
-        size = S.TITLE_FONT, color = K.COLOR.TITLE, align = "center" })
-    self.status = Label.new({ parent = self.stage, x = textX, y = S.STATUS_Y, w = textW, size = S.STATUS_FONT,
-        color = K.COLOR.TEXT_LIGHT, align = "center", wrap = true, h = 80 })
-    self.address = Label.new({ parent = self.stage, x = textX, y = S.ADDRESS_Y, w = textW, size = S.ADDRESS_FONT,
-        color = K.COLOR.TEXT_DIM, align = "center" })
-    self.others = Label.new({ parent = self.stage, x = textX, y = S.OTHER_ADDRESSES_Y, w = textW,
-        size = S.OTHER_ADDRESSES_FONT, color = K.COLOR.TEXT_MUTED, align = "center" })
-    self.dots = Label.new({ parent = self.stage, x = 0, y = S.DOTS_Y, w = UI.W, size = K.FONT.MD,
-        color = K.COLOR.TEXT_FAINT, align = "center" })
-    self.back = Button.new({ parent = self.stage, x = UI.W / 2 - S.BUTTON_W / 2, y = S.BUTTON_Y, w = S.BUTTON_W,
+    local layout = Config.LOBBY
+    local textX, textW = layout.TEXT_MARGIN, UI.W - layout.TEXT_MARGIN * 2
+    self.stage = UI.newStage("lobby", Config.COLOR.BACKGROUND)
+    Label.new({ parent = self.stage, x = 0, y = layout.TITLE_Y, w = UI.W, text = mode == "host" and "Hosting" or "Joining",
+        size = layout.TITLE_FONT, color = Config.COLOR.TITLE, align = "center" })
+    self.status = Label.new({ parent = self.stage, x = textX, y = layout.STATUS_Y, w = textW, size = layout.STATUS_FONT,
+        color = Config.COLOR.TEXT_LIGHT, align = "center", wrap = true, h = 80 })
+    self.address = Label.new({ parent = self.stage, x = textX, y = layout.ADDRESS_Y, w = textW, size = layout.ADDRESS_FONT,
+        color = Config.COLOR.TEXT_DIM, align = "center" })
+    self.others = Label.new({ parent = self.stage, x = textX, y = layout.OTHER_ADDRESSES_Y, w = textW,
+        size = layout.OTHER_ADDRESSES_FONT, color = Config.COLOR.TEXT_MUTED, align = "center" })
+    self.dots = Label.new({ parent = self.stage, x = 0, y = layout.DOTS_Y, w = UI.W, size = Config.FONT.MD,
+        color = Config.COLOR.TEXT_FAINT, align = "center" })
+    self.back = Button.new({ parent = self.stage, x = UI.W / 2 - layout.BUTTON_W / 2, y = layout.BUTTON_Y, w = layout.BUTTON_W,
         -- Cancel click: closes the lobby and returns to the main menu.
-        h = S.BUTTON_H, label = "Cancel", size = S.BUTTON_FONT, onClick = function() switch("menu") end })
+        h = layout.BUTTON_H, label = "Cancel", size = layout.BUTTON_FONT, onClick = function() switch("menu") end })
     return self
 end
 
@@ -77,12 +77,12 @@ end
 
 -- Copies the lobby state (status text, addresses, animated dots) into the labels.
 function Scene:refreshLabels()
-    local S, lobby = K.LOBBY, self.lobby
+    local layout, lobby = Config.LOBBY, self.lobby
     if lobby and lobby.failed then
-        self.status:setColor(K.COLOR.ERROR)
+        self.status:setColor(Config.COLOR.ERROR)
         self.status:setText(lobby.failed)
     elseif lobby then
-        self.status:setColor(K.COLOR.TEXT_LIGHT)
+        self.status:setColor(Config.COLOR.TEXT_LIGHT)
         self.status:setText(lobby.status or "")
     end
     if lobby and not lobby.failed and self.mode == "host" and lobby.address then
@@ -94,7 +94,7 @@ function Scene:refreshLabels()
         self.others:setText("")
     end
     self.dots:setText((lobby and not lobby.failed)
-        and string.rep(".", math.floor(love.timer.getTime() * S.DOTS_PER_SECOND) % S.DOTS_MAX) or "")
+        and string.rep(".", math.floor(love.timer.getTime() * layout.DOTS_PER_SECOND) % layout.DOTS_MAX) or "")
     self.back:setLabel(lobby and lobby.failed and "Back" or "Cancel")
 end
 

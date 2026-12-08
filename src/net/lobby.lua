@@ -127,7 +127,7 @@ local function joinUpdate(self)
             return
         elseif message.t == "welcome" and (message.player == 0 or message.player == 1) then
             local session = Session.client(conn, message.player)
-            for j = i + 1, #messages do session:handle(messages[j]) end
+            for laterIndex = i + 1, #messages do session:handle(messages[laterIndex]) end
             self.conn = nil
             return session
         end

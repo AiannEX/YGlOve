@@ -1,31 +1,31 @@
--- Constants for the LÖVE frontend: layout, sizes, fonts, colours, timings and a few protocol magic numbers.
--- (Constants for the OCG core itself live in src/engine/constants.lua.)
+-- Constants for the LÖVE frontend: layout, sizes, fonts, colours and timings.
+-- (Constants for the OCG core itself, including the request/response protocol numbers, live in src/engine/constants.lua.)
 --
---   local K = require("src.engine.luaconstants")
---   K.BOARD.CARD_W            -- sizes and positions are in the virtual 1920x1080 canvas (see src/ui/gfx.lua)
---   gfx.color(K.COLOR.TITLE)  -- colours are { r, g, b [, a] } with components 0..1
+--   local Config = require("src.config")
+--   Config.BOARD.CARD_W            -- sizes and positions are in the virtual 1920x1080 canvas (see src/ui/gfx.lua)
+--   gfx.color(Config.COLOR.TITLE)  -- colours are { red, green, b [, a] } with components 0..1
 --
--- Change a number here and every screen that uses it follows. Fonts: drop a .ttf at K.FONT.PATH to replace
+-- Change a number here and every screen that uses it follows. Fonts: drop a .ttf at Config.FONT.PATH to replace
 -- LÖVE's built-in font everywhere.
 
-local K = {}
+local Config = {}
 
--- Makes a colour table from 0-255 values. r, g, b: red/green/blue 0..255; a: optional alpha 0..1. Returns { r, g, b, a } in 0..1.
-local function rgb(r, g, b, a) return { r / 255, g / 255, b / 255, a } end
+-- Makes a colour table from 0-255 values. red, green, blue: red/green/blue 0..255; alpha: optional alpha 0..1. Returns { red, green, blue, a } in 0..1.
+local function rgb(red, green, blue, alpha) return { red / 255, green / 255, blue / 255, alpha } end
 
 ----------------------------------------------------------------------------------------------
 -- Screen and fonts
 ----------------------------------------------------------------------------------------------
 
-K.SCREEN = { W = 1920, H = 1080 }
+Config.SCREEN = { W = 1920, H = 1080 }
 
-K.FONT = {
+Config.FONT = {
     PATH = "assets/fonts/ui.ttf", -- optional; the built-in font is used when this file does not exist
     XS = 14, SM = 16, MD = 18, LG = 20, XL = 22, XXL = 24,
     H3 = 28, H2 = 30, H1 = 42, LP = 44, HERO = 52, HUGE = 66, TITLE = 84,
 }
 
-K.PATH = {
+Config.PATH = {
     PICS = "assets/pics",
     SLEEVES = { "assets/sleeve", "assets/pics/sleeve" },
     IGNORED_PIC_DIRS = { field = true, sleeve = true }, -- folders under PICS that hold something other than card art
@@ -36,7 +36,7 @@ K.PATH = {
 -- Colours
 ----------------------------------------------------------------------------------------------
 
-K.COLOR = {
+Config.COLOR = {
     BACKGROUND = { 0.04, 0.05, 0.08 },
     BLACK = { 0, 0, 0 },
 
@@ -136,68 +136,68 @@ K.COLOR = {
 -- Widgets shared by all screens (src/ui/gfx.lua)
 ----------------------------------------------------------------------------------------------
 
-K.UI = {
+Config.UI = {
     PANEL = { ALPHA = 0.92, RADIUS = 6 },
     BUTTON = { RADIUS = 5, TEXT_PAD = 4, BORDER = 1 },
     OUTLINE = { WIDTH = 4, WIDTH_SELECTED = 6, WIDTH_MEDIUM = 3, WIDTH_THIN = 2, MARGIN = 3, RADIUS = 6 },
-    BADGE = { FONT = K.FONT.SM, PAD_X = 6, HEIGHT = 23, RADIUS = 4, ALPHA = 0.85, TEXT_Y = 2 },
+    BADGE = { FONT = Config.FONT.SM, PAD_X = 6, HEIGHT = 23, RADIUS = 4, ALPHA = 0.85, TEXT_Y = 2 },
     CARET_ON = 0.5, -- the text caret is shown for this part of every second
     FLEX_LOG_LEVEL = 2,   -- FlexLove log verbosity (2 = warnings and errors only)
     DIALOG_Z = 100,       -- z of the first modal dialog; later ones stack above it
     POPUP_Z = 90,         -- z of popup menus (below dialogs)
-    FIELD = { RADIUS = 5, BORDER = 2, PAD = 8, FONT = K.FONT.MD, MAX_LENGTH = 64 },
-    CHECKBOX = { BOX = 26, GAP = 10, BORDER = 2, RADIUS = 4, FONT = K.FONT.MD },
-    LIST_ROW = { RADIUS = 4, PAD = 12, FONT = K.FONT.MD },
+    FIELD = { RADIUS = 5, BORDER = 2, PAD = 8, FONT = Config.FONT.MD, MAX_LENGTH = 64 },
+    CHECKBOX = { BOX = 26, GAP = 10, BORDER = 2, RADIUS = 4, FONT = Config.FONT.MD },
+    LIST_ROW = { RADIUS = 4, PAD = 12, FONT = Config.FONT.MD },
 }
 
--- Colour sets of the Button widget by style (K.COLOR.BUTTONS[style]) and of the TextField widget.
+-- Colour sets of the Button widget by style (Config.COLOR.BUTTONS[style]) and of the TextField widget.
 do
-    local B = K.COLOR.BUTTON
-    K.COLOR.BUTTONS = {
+    local buttonColors = Config.COLOR.BUTTON
+    Config.COLOR.BUTTONS = {
         DEFAULT = {
-            FILL = B.FILL, HOVER = B.HOVER, PRESSED = { 0.14, 0.20, 0.38 }, DISABLED = B.DISABLED,
-            BORDER = B.BORDER, BORDER_DISABLED = B.BORDER_DISABLED, TEXT = B.TEXT, TEXT_DISABLED = B.TEXT_DISABLED,
+            FILL = buttonColors.FILL, HOVER = buttonColors.HOVER, PRESSED = { 0.14, 0.20, 0.38 }, DISABLED = buttonColors.DISABLED,
+            BORDER = buttonColors.BORDER, BORDER_DISABLED = buttonColors.BORDER_DISABLED, TEXT = buttonColors.TEXT, TEXT_DISABLED = buttonColors.TEXT_DISABLED,
         },
         -- a button that is "on" (e.g. the chosen item of a list)
         SELECTED = {
-            FILL = K.COLOR.ROW_SELECTED, HOVER = { 0.3, 0.46, 0.72 }, PRESSED = { 0.16, 0.3, 0.52 },
-            DISABLED = B.DISABLED, BORDER = B.BORDER, BORDER_DISABLED = B.BORDER_DISABLED,
-            TEXT = B.TEXT, TEXT_DISABLED = B.TEXT_DISABLED,
+            FILL = Config.COLOR.ROW_SELECTED, HOVER = { 0.3, 0.46, 0.72 }, PRESSED = { 0.16, 0.3, 0.52 },
+            DISABLED = buttonColors.DISABLED, BORDER = buttonColors.BORDER, BORDER_DISABLED = buttonColors.BORDER_DISABLED,
+            TEXT = buttonColors.TEXT, TEXT_DISABLED = buttonColors.TEXT_DISABLED,
         },
         -- the wide rows of a list
         ROW = {
-            FILL = K.COLOR.LIST_ROW, HOVER = K.COLOR.LIST_ROW_HOVER, PRESSED = { 0.16, 0.2, 0.32 },
-            DISABLED = B.DISABLED, BORDER = K.COLOR.INPUT_BORDER_IDLE, BORDER_DISABLED = B.BORDER_DISABLED,
-            TEXT = B.TEXT, TEXT_DISABLED = B.TEXT_DISABLED,
+            FILL = Config.COLOR.LIST_ROW, HOVER = Config.COLOR.LIST_ROW_HOVER, PRESSED = { 0.16, 0.2, 0.32 },
+            DISABLED = buttonColors.DISABLED, BORDER = Config.COLOR.INPUT_BORDER_IDLE, BORDER_DISABLED = buttonColors.BORDER_DISABLED,
+            TEXT = buttonColors.TEXT, TEXT_DISABLED = buttonColors.TEXT_DISABLED,
         },
     }
     -- deck editor buttons: a flat fill that brightens on hover, like the mockup
-    local D = K.COLOR.DECKEDIT
+    local deckEditColors = Config.COLOR.DECKEDIT
     -- Builds the colour set of an editor button. fill: palette colour; text: label colour (default white).
     local function editorButton(fill, text)
-        -- Lightens a colour. c: palette colour; amount: 0..1 (how far towards white).
-        local function mix(c, amount) return { c[1] + (1 - c[1]) * amount, c[2] + (1 - c[2]) * amount, c[3] + (1 - c[3]) * amount } end
+        -- Lightens a colour. color: palette colour; amount: 0..1 (how far towards white).
+        local function mix(color, amount) return { color[1] + (1 - color[1]) * amount, color[2] + (1 - color[2]) * amount, color[3] + (1 - color[3]) * amount } end
         return {
-            FILL = fill, HOVER = mix(fill, 0.12), PRESSED = fill, DISABLED = { fill[1] * 0.5 + D.BACKGROUND[1] * 0.5,
-            fill[2] * 0.5 + D.BACKGROUND[2] * 0.5, fill[3] * 0.5 + D.BACKGROUND[3] * 0.5 }, BORDER = fill,
-            BORDER_DISABLED = fill, TEXT = text or D.TEXT, TEXT_DISABLED = D.MUTED_TEXT,
+            FILL = fill, HOVER = mix(fill, 0.12), PRESSED = fill, DISABLED = { fill[1] * 0.5 + deckEditColors.BACKGROUND[1] * 0.5,
+            fill[2] * 0.5 + deckEditColors.BACKGROUND[2] * 0.5, fill[3] * 0.5 + deckEditColors.BACKGROUND[3] * 0.5 }, BORDER = fill,
+            BORDER_DISABLED = fill, TEXT = text or deckEditColors.TEXT, TEXT_DISABLED = deckEditColors.MUTED_TEXT,
         }
     end
-    K.COLOR.BUTTONS.EDIT_REMOVE = editorButton(D.REMOVE, D.REMOVE_TEXT)
-    K.COLOR.BUTTONS.EDIT_ADD = editorButton(D.ADD)
-    K.COLOR.BUTTONS.EDIT_ACCENT = editorButton(D.ACCENT)
-    K.COLOR.BUTTONS.EDIT_PANEL = editorButton(D.PANEL)
-    K.COLOR.FIELDS = {
+    Config.COLOR.BUTTONS.EDIT_REMOVE = editorButton(deckEditColors.REMOVE, deckEditColors.REMOVE_TEXT)
+    Config.COLOR.BUTTONS.EDIT_ADD = editorButton(deckEditColors.ADD)
+    Config.COLOR.BUTTONS.EDIT_ACCENT = editorButton(deckEditColors.ACCENT)
+    Config.COLOR.BUTTONS.EDIT_PANEL = editorButton(deckEditColors.PANEL)
+    Config.COLOR.FIELDS = {
         DEFAULT = {
-            FILL = K.COLOR.INPUT_FILL, BORDER = K.COLOR.INPUT_BORDER_IDLE, BORDER_FOCUS = K.COLOR.INPUT_BORDER_FOCUS,
-            TEXT = K.COLOR.TEXT,
+            FILL = Config.COLOR.INPUT_FILL, BORDER = Config.COLOR.INPUT_BORDER_IDLE, BORDER_FOCUS = Config.COLOR.INPUT_BORDER_FOCUS,
+            TEXT = Config.COLOR.TEXT,
         },
-        DECKEDIT = { FILL = D.BACKGROUND, BORDER = D.ACCENT, BORDER_FOCUS = D.TEXT, TEXT = D.TEXT },
+        DECKEDIT = { FILL = deckEditColors.BACKGROUND, BORDER = deckEditColors.ACCENT, BORDER_FOCUS = deckEditColors.TEXT, TEXT = deckEditColors.TEXT },
     }
 end
 
 -- How a card is drawn (src/ui/gfx.lua)
-K.CARD = {
+Config.CARD = {
     FILTER = "linear",
     CORNER = 3,
     SHADOW_ALPHA = 0.35, SHADOW_RADIUS = 4,
@@ -218,7 +218,7 @@ K.CARD = {
 -- linear, quadin, quadout, quadinout, cubicin ... backin, elasticout ...)
 ----------------------------------------------------------------------------------------------
 
-K.ANIM = {
+Config.ANIM = {
     DEFAULT_TIME = 0.3,
     DEFAULT_EASE = "cubicout",
     FLIP_EASE = "quadinout",
@@ -228,20 +228,7 @@ K.ANIM = {
 -- Duel board (src/ui/board.lua)
 ----------------------------------------------------------------------------------------------
 
--- Zone numbering of the core
-K.ZONE = {
-    MAIN_ZONES = 5,       -- monster zones / spell & trap zones 0..4
-    EMZ_FIRST = 5,        -- extra monster zones are monster-zone sequences 5 and 6
-    EMZ_LAST = 6,
-    FIELD_SEQUENCE = 5,   -- the Field Spell zone is spell/trap sequence 5
-    PENDULUM_LEFT = 6,    -- sequences 6 and 7 are the Pendulum zones
-    SEQUENCE_MAX = 7,
-}
-
--- Multipliers that turn (controller, location, sequence) into one number
-K.KEY = { CONTROLLER = 10000000, LOCATION = 10000, PILE_CONTROLLER = 100 }
-
-K.BOARD = {
+Config.BOARD = {
     -- field cards, in virtual pixels
     CARD_W = 96, CARD_H = 138,
     PITCH = 117,  -- distance between columns
@@ -267,10 +254,10 @@ K.BOARD = {
     SETTLED_ALPHA = 0.95,     -- overlays are only drawn on cards at least this opaque
     OTHER_LOCATION_PENALTY = 1000, -- when matching old sprites to cards, moving to another location costs this
 
-    STATS = { FONT = K.FONT.XS, PAD_X = 9, HEIGHT = 20, OFFSET_Y = 21, RADIUS = 4, ALPHA = 0.75, TEXT_X = 4, TEXT_Y = 2 },
+    STATS = { FONT = Config.FONT.XS, PAD_X = 9, HEIGHT = 20, OFFSET_Y = 21, RADIUS = 4, ALPHA = 0.75, TEXT_X = 4, TEXT_Y = 2 },
     BADGE = { X = 3, Y = 3, STEP = 39, OVERLAY = { 0.1, 0.1, 0.3 }, COUNTER = { 0.4, 0.1, 0.1 } },
-    SET_LABEL = { FONT = K.FONT.XS, ALPHA = 0.9, X = 5, OFFSET_Y = 20 },
-    ZONE_FRAME = { RADIUS = 6, LABEL_FONT = K.FONT.XS, LABEL_OFFSET = 9, SELECTABLE_TINT = 0.18, SELECTED_TINT = 0.25 },
+    SET_LABEL = { FONT = Config.FONT.XS, ALPHA = 0.9, X = 5, OFFSET_Y = 20 },
+    ZONE_FRAME = { RADIUS = 6, LABEL_FONT = Config.FONT.XS, LABEL_OFFSET = 9, SELECTABLE_TINT = 0.18, SELECTED_TINT = 0.25 },
     PILE_BADGE = 3,
 }
 
@@ -278,88 +265,76 @@ K.BOARD = {
 -- Duel screen (src/scenes/duel.lua)
 ----------------------------------------------------------------------------------------------
 
-K.DUEL = {
+Config.DUEL = {
     PANEL_X = 1410, -- left edge of the info / log column
     FIELD_BG = { X = 210, Y = 0, W = 960, H = 990, RADIUS = 15 },
-    LP = { X = 21, TOP_Y = 138, BOTTOM_Y = 717, NAME_FONT = K.FONT.LG, VALUE_FONT = K.FONT.LP, VALUE_DY = 27 },
-    TURN = { X = 15, W = 195, Y = 393, LINE = 27, FONT = K.FONT.LG },
-    CHAIN = { X = 1173, Y = 405, W = 225, LINE = 24, FONT = K.FONT.MD },
-    CHAIN_BUTTON = { X = 15, Y = 501, W = 180, H = 45, FONT = K.FONT.LG },
+    LP = { X = 21, TOP_Y = 138, BOTTOM_Y = 717, NAME_FONT = Config.FONT.LG, VALUE_FONT = Config.FONT.LP, VALUE_DY = 27 },
+    TURN = { X = 15, W = 195, Y = 393, LINE = 27, FONT = Config.FONT.LG },
+    CHAIN = { X = 1173, Y = 405, W = 225, LINE = 24, FONT = Config.FONT.MD },
+    CHAIN_BUTTON = { X = 15, Y = 501, W = 180, H = 45, FONT = Config.FONT.LG },
     INFO = {
         Y = 12, W = 498, H = 642, ALPHA = 0.95, PAD = 15,
-        PLACEHOLDER_FONT = K.FONT.LG, PLACEHOLDER_Y = 300,
+        PLACEHOLDER_FONT = Config.FONT.LG, PLACEHOLDER_Y = 300,
         CARD_DX = 135, CARD_CY = 195, CARD_W = 225, CARD_H = 322,
-        TEXT_DX = 267, TEXT_W = 222, NAME_Y = 33, NAME_FONT = K.FONT.XXL,
-        BODY_FONT = K.FONT.MD, STATS_Y = 93,
+        TEXT_DX = 267, TEXT_W = 222, NAME_Y = 33, NAME_FONT = Config.FONT.XXL,
+        BODY_FONT = Config.FONT.MD, STATS_Y = 93,
         DESC_DX = 18, DESC_Y = 378, DESC_W = 462,
     },
-    LOG = { Y = 666, H = 318, ALPHA = 0.95, FONT = K.FONT.MD, PAD_BOTTOM = 12, PAD_X = 15, TEXT_W = 468, MIN_Y = 675 },
+    LOG = { Y = 666, H = 318, ALPHA = 0.95, FONT = Config.FONT.MD, PAD_BOTTOM = 12, PAD_X = 15, TEXT_W = 468, MIN_Y = 675 },
     BAR = {
         Y = 996, H = 84, GAP_TO_PANEL = 9, MARGIN = 21,
-        TITLE_FONT = K.FONT.XL, TITLE_Y = 1020, TITLE_W = 720,
-        NOTICE_FONT = K.FONT.MD, NOTICE_Y = 999,
-        BUTTON_W = 189, BUTTON_H = 51, BUTTON_Y = 1014, BUTTON_GAP = 12, BUTTON_FONT = K.FONT.LG,
+        TITLE_FONT = Config.FONT.XL, TITLE_Y = 1020, TITLE_W = 720,
+        NOTICE_FONT = Config.FONT.MD, NOTICE_Y = 999,
+        BUTTON_W = 189, BUTTON_H = 51, BUTTON_Y = 1014, BUTTON_GAP = 12, BUTTON_FONT = Config.FONT.LG,
     },
     RESULT = {
-        OVERLAY_ALPHA = 0.7, FONT = K.FONT.HUGE, TITLE_Y = 420,
-        DETAIL_FONT = K.FONT.H3, DETAIL_Y = 510,
-        BUTTON_W = 300, BUTTON_H = 66, BUTTON_Y = 555, BUTTON_FONT = K.FONT.H3,
+        OVERLAY_ALPHA = 0.7, FONT = Config.FONT.HUGE, TITLE_Y = 420,
+        DETAIL_FONT = Config.FONT.H3, DETAIL_Y = 510,
+        BUTTON_W = 300, BUTTON_H = 66, BUTTON_Y = 555, BUTTON_FONT = Config.FONT.H3,
     },
-    CURTAIN = { TITLE_FONT = K.FONT.HERO, TITLE_Y = 390, HINT_FONT = K.FONT.H3, HINT_Y = 480 },
+    CURTAIN = { TITLE_FONT = Config.FONT.HERO, TITLE_Y = 390, HINT_FONT = Config.FONT.H3, HINT_Y = 480 },
 }
 
 ----------------------------------------------------------------------------------------------
--- Prompts and the core's request protocol (src/ui/prompt.lua)
+-- Prompts (src/ui/prompt.lua)
 ----------------------------------------------------------------------------------------------
 
--- Idle / battle command categories (low 16 bits of a command response)
-K.CMD = {
-    IDLE = { SUMMON = 0, SPSUMMON = 1, REPOSITION = 2, MSET = 3, SSET = 4, ACTIVATE = 5, TO_BATTLE = 6, TO_END = 7, SHUFFLE = 8 },
-    BATTLE = { ACTIVATE = 0, ATTACK = 1, TO_MAIN2 = 2, TO_END = 3 },
-}
-
-K.RESPONSE = { DECLINE = -1 }                     -- "no" for a chain / optional prompt
-K.SUM = { VALUE_MODULO = 65536 }                  -- the low 16 bits of a sum-material's parameter are its value
-K.PLACE = { OPPONENT_SHIFT = 16, SZONE_SHIFT = 8 } -- bit offsets in the core's zone masks
-K.RPS = { ROCK = 2, PAPER = 3, SCISSORS = 1 }     -- values the core expects for rock-paper-scissors
-K.MASK_32 = 4294967296                            -- 2^32: race masks are 64-bit, only the low 32 bits are shown
-
-K.PROMPT = {
-    MENU = { W = 330, ROW_H = 45, ROW_GAP = 6, PAD = 9, SCREEN_MARGIN = 15, ALPHA = 0.96, FONT = K.FONT.LG },
+Config.PROMPT = {
+    MENU = { W = 330, ROW_H = 45, ROW_GAP = 6, PAD = 9, SCREEN_MARGIN = 15, ALPHA = 0.96, FONT = Config.FONT.LG },
 }
 
 ----------------------------------------------------------------------------------------------
 -- Modal dialogs (src/ui/modals.lua)
 ----------------------------------------------------------------------------------------------
 
-K.MODAL = {
+Config.MODAL = {
     DIM_ALPHA = 0.62, -- how much the screen behind a modal is darkened
     ALPHA = 0.97,     -- panel opacity
     CHOICE = {
         WIDTH = 660, PAD = 30, PAD_TOP = 27, PAD_BOTTOM = 27, EXTRA_HEIGHT = 42, GAP = 21,
-        TITLE_FONT = K.FONT.H2, TEXT_FONT = K.FONT.LG, BUTTON_FONT = K.FONT.XL,
+        TITLE_FONT = Config.FONT.H2, TEXT_FONT = Config.FONT.LG, BUTTON_FONT = Config.FONT.XL,
         BUTTON_INSET = 45, BUTTON_H = 54, BUTTON_PITCH = 66,
     },
     CARD_LIST = {
         ITEM_W = 132, ITEM_H = 189, GAP = 18, CAPTION_H = 69,
         SCREEN_MARGIN = 120, MAX_W = 1350, SIDE_PAD = 60, RESERVED_H = 225, HEADER_H = 105, FOOTER_H = 105,
-        PAD = 30, TITLE_FONT = K.FONT.H2, TITLE_Y = 18, SUBTITLE_FONT = K.FONT.LG, SUBTITLE_Y = 60, GRID_Y = 99,
+        PAD = 30, TITLE_FONT = Config.FONT.H2, TITLE_Y = 18, SUBTITLE_FONT = Config.FONT.LG, SUBTITLE_Y = 60, GRID_Y = 99,
         CLIP_LEFT = 6, CLIP_TOP = 9, CLIP_RIGHT = 54,
-        BADGE_OFFSET = 3, CAPTION_FONT = K.FONT.SM, CAPTION_BLEED = 6, CAPTION_GAP = 5,
-        BUTTON_W = 195, BUTTON_H = 51, BUTTON_GAP = 18, BUTTON_FONT = K.FONT.LG, BUTTON_FROM_BOTTOM = 75,
+        BADGE_OFFSET = 3, CAPTION_FONT = Config.FONT.SM, CAPTION_BLEED = 6, CAPTION_GAP = 5,
+        BUTTON_W = 195, BUTTON_H = 51, BUTTON_GAP = 18, BUTTON_FONT = Config.FONT.LG, BUTTON_FROM_BOTTOM = 75,
         SCROLL_STEP = 60,
     },
     MASK = {
         COLUMNS = 3, BUTTON_W = 225, BUTTON_H = 48, GAP = 12, PAD = 24, HEADER_H = 150, FOOTER_H = 84,
-        TITLE_FONT = K.FONT.H2, TITLE_Y = 21, HINT_FONT = K.FONT.LG, HINT_Y = 66, GRID_Y = 114, BUTTON_FONT = K.FONT.LG,
-        CONFIRM_W = 210, CONFIRM_H = 51, CONFIRM_FROM_BOTTOM = 69, CONFIRM_FONT = K.FONT.XL,
+        TITLE_FONT = Config.FONT.H2, TITLE_Y = 21, HINT_FONT = Config.FONT.LG, HINT_Y = 66, GRID_Y = 114, BUTTON_FONT = Config.FONT.LG,
+        CONFIRM_W = 210, CONFIRM_H = 51, CONFIRM_FROM_BOTTOM = 69, CONFIRM_FONT = Config.FONT.XL,
     },
     ANNOUNCE = {
         WIDTH = 780, HEADER_H = 150, FOOTER_H = 36, MAX_RESULTS = 12, ROW_PITCH = 45, ROW_H = 42,
         MIN_QUERY = 2, SEARCH_LIMIT = 300, RADIUS = 6, PAD = 30,
-        TITLE_FONT = K.FONT.H2, TITLE_PAD = 24, TITLE_Y = 18,
-        INPUT_Y = 69, INPUT_H = 45, INPUT_FONT = K.FONT.XL, INPUT_TEXT_X = 12, INPUT_TEXT_Y = 9,
-        ROWS_Y = 129, ROW_FONT = K.FONT.LG, ROW_TEXT_X = 12, ROW_TEXT_Y = 7,
+        TITLE_FONT = Config.FONT.H2, TITLE_PAD = 24, TITLE_Y = 18,
+        INPUT_Y = 69, INPUT_H = 45, INPUT_FONT = Config.FONT.XL, INPUT_TEXT_X = 12, INPUT_TEXT_Y = 9,
+        ROWS_Y = 129, ROW_FONT = Config.FONT.LG, ROW_TEXT_X = 12, ROW_TEXT_Y = 7,
     },
 }
 
@@ -367,21 +342,21 @@ K.MODAL = {
 -- Menu, lobby, network defaults and deck selection
 ----------------------------------------------------------------------------------------------
 
-K.MENU = {
-    TITLE_FONT = K.FONT.TITLE, TITLE_Y = 180, SUBTITLE_FONT = K.FONT.XXL, SUBTITLE_Y = 288,
-    BUTTON_W = 480, BUTTON_H = 81, BUTTON_Y = 405, BUTTON_PITCH = 105, BUTTON_FONT = K.FONT.H2,
+Config.MENU = {
+    TITLE_FONT = Config.FONT.TITLE, TITLE_Y = 180, SUBTITLE_FONT = Config.FONT.XXL, SUBTITLE_Y = 288,
+    BUTTON_W = 480, BUTTON_H = 81, BUTTON_Y = 405, BUTTON_PITCH = 105, BUTTON_FONT = Config.FONT.H2,
 }
 
-K.LOBBY = {
-    TITLE_FONT = K.FONT.HERO, TITLE_Y = 225, TEXT_MARGIN = 300,
-    STATUS_FONT = K.FONT.H3, STATUS_Y = 390,
-    ADDRESS_FONT = K.FONT.XL, ADDRESS_Y = 480,
-    OTHER_ADDRESSES_FONT = K.FONT.MD, OTHER_ADDRESSES_Y = 519,
+Config.LOBBY = {
+    TITLE_FONT = Config.FONT.HERO, TITLE_Y = 225, TEXT_MARGIN = 300,
+    STATUS_FONT = Config.FONT.H3, STATUS_Y = 390,
+    ADDRESS_FONT = Config.FONT.XL, ADDRESS_Y = 480,
+    OTHER_ADDRESSES_FONT = Config.FONT.MD, OTHER_ADDRESSES_Y = 519,
     DOTS_PER_SECOND = 2, DOTS_MAX = 4, DOTS_Y = 540,
-    BUTTON_W = 300, BUTTON_H = 72, BUTTON_Y = 660, BUTTON_FONT = K.FONT.H3,
+    BUTTON_W = 300, BUTTON_H = 72, BUTTON_Y = 660, BUTTON_FONT = Config.FONT.H3,
 }
 
-K.NET = {
+Config.NET = {
     CONFIG_FILE = "network.cfg",
     DEFAULT_ADDRESS = "127.0.0.1",
     HOST_PORT = 9955, -- port used when hosting and the port field is left empty
@@ -391,31 +366,31 @@ K.NET = {
     FIELD_MAX_LENGTH = 64,
 }
 
-K.DECKSELECT = {
+Config.DECKSELECT = {
     ROW_H = 60, PANEL_Y = 195, PANEL_ALPHA = 0.9,
-    HEADING_FONT = K.FONT.H2, HEADING_X = 24, HEADING_Y = 210,
-    TITLE_FONT = K.FONT.HERO, TITLE_Y = 54, SUBTITLE_FONT = K.FONT.XL, SUBTITLE_Y = 126,
-    EMPTY_FONT = K.FONT.XXL, EMPTY_Y = 450,
+    HEADING_FONT = Config.FONT.H2, HEADING_X = 24, HEADING_Y = 210,
+    TITLE_FONT = Config.FONT.HERO, TITLE_Y = 54, SUBTITLE_FONT = Config.FONT.XL, SUBTITLE_Y = 126,
+    EMPTY_FONT = Config.FONT.XXL, EMPTY_Y = 450,
     LEFT_X = 240, RIGHT_X = 1020,
     LIST = {
         W = 660, H = 690, ROW_X = 18, ROW_Y = 264, ROW_W = 624, ROW_GAP = 6, BOTTOM = 870, ROW_RADIUS = 8,
-        NAME_FONT = K.FONT.XL, TEXT_X = 15, NAME_Y = 12, INFO_FONT = K.FONT.MD, INFO_Y = 15, MISSING_X = 260,
+        NAME_FONT = Config.FONT.XL, TEXT_X = 15, NAME_Y = 12, INFO_FONT = Config.FONT.MD, INFO_Y = 15, MISSING_X = 260,
     },
     FIELDS = {
         PANEL_W = 660, PANEL_H = 360, PAD = 24, Y = 300, PITCH = 96, W = 612, H = 51,
-        LABEL_FONT = K.FONT.LG, LABEL_OFFSET = 30, RADIUS = 6,
-        VALUE_FONT = K.FONT.XXL, TEXT_X = 12, TEXT_Y = 10, NOTE_FONT = K.FONT.MD, NOTE_GAP = 12,
+        LABEL_FONT = Config.FONT.LG, LABEL_OFFSET = 30, RADIUS = 6,
+        VALUE_FONT = Config.FONT.XXL, TEXT_X = 12, TEXT_Y = 10, NOTE_FONT = Config.FONT.MD, NOTE_GAP = 12,
     },
-    START_W = 330, START_H = 72, START_Y = 930, START_FONT = K.FONT.H2,
-    BACK = { X = 45, Y = 990, W = 150, H = 54, FONT = K.FONT.XL },
-    PROBLEM_FONT = K.FONT.LG, PROBLEM_Y = 1015,
+    START_W = 330, START_H = 72, START_Y = 930, START_FONT = Config.FONT.H2,
+    BACK = { X = 45, Y = 990, W = 150, H = 54, FONT = Config.FONT.XL },
+    PROBLEM_FONT = Config.FONT.LG, PROBLEM_Y = 1015,
 }
 
 ----------------------------------------------------------------------------------------------
 -- Deck editor (src/scenes/deckedit.lua). Positions follow deckedit.png (1920x1080).
 ----------------------------------------------------------------------------------------------
 
-K.DECKEDIT = {
+Config.DECKEDIT = {
     NEW_DECK_NAME = "New Deck",
     SEARCH_LIMIT = 500,
     FILTER_SCAN_LIMIT = 10000, -- with "hide cards with no image", this many database matches are checked for a picture
@@ -430,7 +405,7 @@ K.DECKEDIT = {
 
     PREVIEW = {
         X = 0, Y = 0, W = 526, H = 1080, RADIUS = 50, PAD = 15,
-        HINT_FONT = K.FONT.LG, HINT_Y = 500,
+        HINT_FONT = Config.FONT.LG, HINT_Y = 500,
         NAME_FONTS = { 32, 28, 24, 20, 16 }, NAME_Y = 10, NAME_H = 44, -- the first size that fits is used
         IMAGE_X = 51, IMAGE_Y = 59, IMAGE_W = 437, IMAGE_H = 633,
         DESC_Y = 705, DESC_FONTS = { 20, 18, 16, 14 }, DESC_BOTTOM_MARGIN = 10,
@@ -445,14 +420,14 @@ K.DECKEDIT = {
         SCROLLBAR_X = 1213, SCROLLBAR_W = 15, SCROLLBAR_INSET = 22, SCROLLBAR_MIN_THUMB = 40,
         SCROLLBAR_RADIUS = 7, SCROLLBAR_GRAB = 6,
         TITLE_X = 553, TITLE_Y = 18,
-        COUNT_FONT = K.FONT.XL, COUNT_RIGHT = 1226, COUNT_W = 200, COUNT_Y = 4,
+        COUNT_FONT = Config.FONT.XL, COUNT_RIGHT = 1226, COUNT_W = 200, COUNT_Y = 4,
     },
 
     SEARCH = {
-        RECT = { x = 540, y = 727, w = 685, h = 66 }, RADIUS = 12, BORDER = 3, FONT = K.FONT.LP,
+        RECT = { x = 540, y = 727, w = 685, h = 66 }, RADIUS = 12, BORDER = 3, FONT = Config.FONT.LP,
         -- check boxes under the search box, one per row; each box sits right after its label,
         -- and clicking the label or the box toggles it
-        LABEL_FONT = K.FONT.LG, LABEL_X = 540, FIRST_LABEL_Y = 797, ROW_PITCH = 30,
+        LABEL_FONT = Config.FONT.LG, LABEL_X = 540, FIRST_LABEL_Y = 797, ROW_PITCH = 30,
         CHECKBOX = { w = 22, h = 22, dy = -1, radius = 3, border = 2, gap = 2, label_gap = 10 },
         CHECK_HIT_DY = -3, CHECK_HIT_H = 28,
     },
@@ -462,13 +437,13 @@ K.DECKEDIT = {
         ADD = { x = 1120, y = 858, w = 134, h = 79 },
         SAVE = { x = 965, y = 964, w = 290, h = 87 },
         NAME = { x = 1272, y = 964, w = 612, h = 87 },
-        BACK = { x = 1818, y = 2, w = 96, h = 22, FONT = K.FONT.SM },
-        SMALL_FONT = 26, BIG_FONT = K.FONT.HERO,
+        BACK = { x = 1818, y = 2, w = 96, h = 22, FONT = Config.FONT.SM },
+        SMALL_FONT = 26, BIG_FONT = Config.FONT.HERO,
     },
 
     INFO = {
-        X = 534, Y = 928, W = 420, FONT = K.FONT.MD,
-        STATUS_X = 540, STATUS_Y = 884, STATUS_W = 420, STATUS_FONT = K.FONT.LG,
+        X = 534, Y = 928, W = 420, FONT = Config.FONT.MD,
+        STATUS_X = 540, STATUS_Y = 884, STATUS_W = 420, STATUS_FONT = Config.FONT.LG,
     },
 
     -- dragging cards (database <-> decks, and inside the decks)
@@ -494,20 +469,20 @@ K.DECKEDIT = {
         X = 1268, W = 620, RADIUS = 20, BORDER = 10,
         CARDS_X = 1284, CARDS_DY = 16, CARD_W = 56, CARD_H = 82, PITCH_X = 59.3, PITCH_Y = 84,
         FRAME_MARGIN = 1, FRAME_WIDTH = 2,
-        TITLE_X = 1284, TITLE_DY = -12, COUNT_FONT = K.FONT.XL, COUNT_DY = -5, COUNT_RIGHT = 16,
+        TITLE_X = 1284, TITLE_DY = -12, COUNT_FONT = Config.FONT.XL, COUNT_DY = -5, COUNT_RIGHT = 16,
         SCROLL_INSET = 6, SCROLL_MIN = 20, SCROLL_W = 6, SCROLL_RIGHT = 3,
     },
 
     -- deck list shown before a deck is opened
     SELECT = {
-        TITLE_FONT = K.FONT.HERO, TITLE_Y = 54, SUBTITLE_FONT = K.FONT.XL, SUBTITLE_Y = 126,
+        TITLE_FONT = Config.FONT.HERO, TITLE_Y = 54, SUBTITLE_FONT = Config.FONT.XL, SUBTITLE_Y = 126,
         PANEL = { X = 240, Y = 195, W = 1440, H = 700, ALPHA = 0.9 },
-        EMPTY_FONT = K.FONT.XXL, EMPTY_X = 280, EMPTY_Y = 450, EMPTY_W = 1360,
+        EMPTY_FONT = Config.FONT.XXL, EMPTY_X = 280, EMPTY_Y = 450, EMPTY_W = 1360,
         ROW_X = 270, ROW_Y = 225, ROW_PITCH = 68, ROW_W = 1380, ROW_H = 60, ROW_BOTTOM = 865, ROW_RADIUS = 7,
-        NAME_FONT = K.FONT.XL, TEXT_X = 18, NAME_Y = 15, INFO_FONT = K.FONT.MD, INFO_Y = 17,
+        NAME_FONT = Config.FONT.XL, TEXT_X = 18, NAME_Y = 15, INFO_FONT = Config.FONT.MD, INFO_Y = 17,
         COUNTS_X = 650, COUNTS_W = 500, MISSING_X = 950, MISSING_W = 400,
-        CREATE = { X = 270, Y = 920, W = 260, H = 64, FONT = K.FONT.XXL },
-        BACK = { X = 45, Y = 990, W = 150, H = 54, FONT = K.FONT.XL },
+        CREATE = { X = 270, Y = 920, W = 260, H = 64, FONT = Config.FONT.XXL },
+        BACK = { X = 45, Y = 990, W = 150, H = 54, FONT = Config.FONT.XL },
     },
 }
 
@@ -515,7 +490,7 @@ K.DECKEDIT = {
 -- Developer tools (main.lua)
 ----------------------------------------------------------------------------------------------
 
-K.DEV = {
+Config.DEV = {
     SCREENSHOT_FILE = "shot.png",
     SCREENSHOT_CAPTURE_FRAME = 3, -- frame on which the screenshot is taken
     SCREENSHOT_QUIT_FRAME = 8,    -- frame on which the game quits afterwards
@@ -525,4 +500,4 @@ K.DEV = {
     LOG_ACTIONS = true, ACTION_LOG = "debug_actions.log", DEBUG_KEY = "f3",
 }
 
-return K
+return Config

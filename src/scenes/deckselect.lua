@@ -5,7 +5,7 @@
 local db = require("src.engine.db")
 local ydk = require("src.engine.ydk")
 local UI = require("src.ui.ui")
-local K = require("src.engine.luaconstants")
+local Config = require("src.config")
 local Session = require("src.game.session")
 local Panel = require("src.ui.widgets.panel")
 local Label = require("src.ui.widgets.label")
@@ -16,9 +16,9 @@ local TextField = require("src.ui.widgets.textfield")
 local Scene = {}
 Scene.__index = Scene
 
-local S = K.DECKSELECT
-local NET = K.NET
-local ROW_H = S.ROW_H
+local DECKSELECT = Config.DECKSELECT
+local NET = Config.NET
+local ROW_H = DECKSELECT.ROW_H
 local CONFIG_FILE = NET.CONFIG_FILE
 
 -- Reads every .ydk deck and counts the cards the database does not know. Returns an array of decks
@@ -95,55 +95,55 @@ end
 
 -- Creates the widgets: titles, deck lists (or connection fields), Start and Back buttons.
 function Scene:build()
-    local stage = UI.newStage("deckselect", K.COLOR.BACKGROUND)
+    local stage = UI.newStage("deckselect", Config.COLOR.BACKGROUND)
     self.stage = stage
-    Label.new({ parent = stage, x = 0, y = S.TITLE_Y, w = UI.W, text = TITLES[self.mode] or "error",
-        size = S.TITLE_FONT, color = K.COLOR.TITLE, align = "center" })
-    Label.new({ parent = stage, x = 0, y = S.SUBTITLE_Y, w = UI.W, size = S.SUBTITLE_FONT, color = K.COLOR.SUBTITLE,
+    Label.new({ parent = stage, x = 0, y = DECKSELECT.TITLE_Y, w = UI.W, text = TITLES[self.mode] or "error",
+        size = DECKSELECT.TITLE_FONT, color = Config.COLOR.TITLE, align = "center" })
+    Label.new({ parent = stage, x = 0, y = DECKSELECT.SUBTITLE_Y, w = UI.W, size = DECKSELECT.SUBTITLE_FONT, color = Config.COLOR.SUBTITLE,
         text = self.networked and "Choose your deck" or "Choose a deck for each player", align = "center" })
     if #self.decks == 0 then
-        Label.new({ parent = stage, x = 0, y = S.EMPTY_Y, w = UI.W, size = S.EMPTY_FONT, color = K.COLOR.ERROR,
+        Label.new({ parent = stage, x = 0, y = DECKSELECT.EMPTY_Y, w = UI.W, size = DECKSELECT.EMPTY_FONT, color = Config.COLOR.ERROR,
             text = "No decks found. Put .ydk files in the decks/ folder and restart.", align = "center" })
     end
 
     if self.networked then
-        self:buildDeckList(1, S.LEFT_X, "Your deck")
-        self:buildFields(S.RIGHT_X)
+        self:buildDeckList(1, DECKSELECT.LEFT_X, "Your deck")
+        self:buildFields(DECKSELECT.RIGHT_X)
     else
-        self:buildDeckList(1, S.LEFT_X, "Player 1")
-        self:buildDeckList(2, S.RIGHT_X, "Player 2")
+        self:buildDeckList(1, DECKSELECT.LEFT_X, "Player 1")
+        self:buildDeckList(2, DECKSELECT.RIGHT_X, "Player 2")
     end
 
-    self.problemLabel = Label.new({ parent = stage, x = 0, y = S.PROBLEM_Y, w = UI.W, size = S.PROBLEM_FONT,
-        color = K.COLOR.ERROR, align = "center" })
-    self.startButton = Button.new({ parent = stage, x = UI.W / 2 - S.START_W / 2, y = S.START_Y, w = S.START_W, h = S.START_H,
+    self.problemLabel = Label.new({ parent = stage, x = 0, y = DECKSELECT.PROBLEM_Y, w = UI.W, size = DECKSELECT.PROBLEM_FONT,
+        color = Config.COLOR.ERROR, align = "center" })
+    self.startButton = Button.new({ parent = stage, x = UI.W / 2 - DECKSELECT.START_W / 2, y = DECKSELECT.START_Y, w = DECKSELECT.START_W, h = DECKSELECT.START_H,
         -- Start button click: validates the selection and starts the duel / connection.
-        label = ACTIONS[self.mode], size = S.START_FONT, onClick = function() self:start() end })
-    Button.new({ parent = stage, x = S.BACK.X, y = S.BACK.Y, w = S.BACK.W, h = S.BACK.H, label = "Back", size = S.BACK.FONT,
+        label = ACTIONS[self.mode], size = DECKSELECT.START_FONT, onClick = function() self:start() end })
+    Button.new({ parent = stage, x = DECKSELECT.BACK.X, y = DECKSELECT.BACK.Y, w = DECKSELECT.BACK.W, h = DECKSELECT.BACK.H, label = "Back", size = DECKSELECT.BACK.FONT,
         -- Back button: returns to the menu.
         onClick = function() self.switch("menu") end })
 end
 
 -- Builds one panel listing the decks. player: 1 or 2 (which selection it controls); x: left edge; title: heading.
 function Scene:buildDeckList(player, x, title)
-    local L = S.LIST
-    local panel = Panel.standard({ parent = self.stage, x = x, y = S.PANEL_Y, w = L.W, h = L.H, alpha = S.PANEL_ALPHA })
-    Label.new({ parent = panel, x = S.HEADING_X, y = S.HEADING_Y - S.PANEL_Y, w = L.W, text = title,
-        size = S.HEADING_FONT, color = K.COLOR.HEADING })
+    local listLayout = DECKSELECT.LIST
+    local panel = Panel.standard({ parent = self.stage, x = x, y = DECKSELECT.PANEL_Y, w = listLayout.W, h = listLayout.H, alpha = DECKSELECT.PANEL_ALPHA })
+    Label.new({ parent = panel, x = DECKSELECT.HEADING_X, y = DECKSELECT.HEADING_Y - DECKSELECT.PANEL_Y, w = listLayout.W, text = title,
+        size = DECKSELECT.HEADING_FONT, color = Config.COLOR.HEADING })
     for i, deck in ipairs(self.decks) do
-        local y = L.ROW_Y + (i - 1) * ROW_H
-        if y + ROW_H - L.ROW_GAP > L.BOTTOM then break end
+        local y = listLayout.ROW_Y + (i - 1) * ROW_H
+        if y + ROW_H - listLayout.ROW_GAP > listLayout.BOTTOM then break end
         local row = ListRow.new({
-            parent = self.stage, x = x + L.ROW_X, y = y, w = L.ROW_W, h = ROW_H - L.ROW_GAP, label = deck.name,
-            size = L.NAME_FONT, selected = self.selected[player] == i,
+            parent = self.stage, x = x + listLayout.ROW_X, y = y, w = listLayout.ROW_W, h = ROW_H - listLayout.ROW_GAP, label = deck.name,
+            size = listLayout.NAME_FONT, selected = self.selected[player] == i,
             -- Row click: chooses this deck for the player. i: position of the deck in self.decks.
             onClick = function() self:select(player, i) end,
         })
-        Label.new({ parent = row, x = 0, y = L.INFO_Y, w = L.ROW_W - L.TEXT_X, size = L.INFO_FONT, color = K.COLOR.TEXT_DIM,
+        Label.new({ parent = row, x = 0, y = listLayout.INFO_Y, w = listLayout.ROW_W - listLayout.TEXT_X, size = listLayout.INFO_FONT, color = Config.COLOR.TEXT_DIM,
             text = ("%d main / %d extra"):format(#deck.main, #deck.extra), align = "right" })
         if deck.missing > 0 then
-            Label.new({ parent = row, x = L.MISSING_X, y = L.INFO_Y, w = L.ROW_W - L.MISSING_X, size = L.INFO_FONT,
-                color = K.COLOR.WARNING, text = ("%d not in database"):format(deck.missing) })
+            Label.new({ parent = row, x = listLayout.MISSING_X, y = listLayout.INFO_Y, w = listLayout.ROW_W - listLayout.MISSING_X, size = listLayout.INFO_FONT,
+                color = Config.COLOR.WARNING, text = ("%d not in database"):format(deck.missing) })
         end
         self.rows[player][i] = row
     end
@@ -151,19 +151,19 @@ end
 
 -- Builds the panel with the address / port fields. x: left edge of the panel.
 function Scene:buildFields(x)
-    local F = S.FIELDS
-    local panel = Panel.standard({ parent = self.stage, x = x, y = S.PANEL_Y, w = F.PANEL_W, h = F.PANEL_H, alpha = S.PANEL_ALPHA })
-    Label.new({ parent = panel, x = S.HEADING_X, y = S.HEADING_Y - S.PANEL_Y, w = F.PANEL_W, text = "Connection",
-        size = S.HEADING_FONT, color = K.COLOR.HEADING })
-    for i, f in ipairs(self.fields) do
-        local y = F.Y + (i - 1) * F.PITCH
-        Label.new({ parent = self.stage, x = x + F.PAD, y = y - F.LABEL_OFFSET, w = F.W, text = f.label,
-            size = F.LABEL_FONT, color = K.COLOR.TEXT_DIM })
-        f.widget = TextField.new({
-            parent = self.stage, x = x + F.PAD, y = y, w = F.W, h = F.H, text = f.value, size = F.VALUE_FONT,
-            filter = f.filter, maxLength = f.max or NET.FIELD_MAX_LENGTH,
-            -- A connection field was edited. t: the new text, stored in the field's value.
-            onChange = function(t) f.value = t end,
+    local fieldLayout = DECKSELECT.FIELDS
+    local panel = Panel.standard({ parent = self.stage, x = x, y = DECKSELECT.PANEL_Y, w = fieldLayout.PANEL_W, h = fieldLayout.PANEL_H, alpha = DECKSELECT.PANEL_ALPHA })
+    Label.new({ parent = panel, x = DECKSELECT.HEADING_X, y = DECKSELECT.HEADING_Y - DECKSELECT.PANEL_Y, w = fieldLayout.PANEL_W, text = "Connection",
+        size = DECKSELECT.HEADING_FONT, color = Config.COLOR.HEADING })
+    for i, field in ipairs(self.fields) do
+        local y = fieldLayout.Y + (i - 1) * fieldLayout.PITCH
+        Label.new({ parent = self.stage, x = x + fieldLayout.PAD, y = y - fieldLayout.LABEL_OFFSET, w = fieldLayout.W, text = field.label,
+            size = fieldLayout.LABEL_FONT, color = Config.COLOR.TEXT_DIM })
+        field.widget = TextField.new({
+            parent = self.stage, x = x + fieldLayout.PAD, y = y, w = fieldLayout.W, h = fieldLayout.H, text = field.value, size = fieldLayout.VALUE_FONT,
+            filter = field.filter, maxLength = field.max or NET.FIELD_MAX_LENGTH,
+            -- A connection field was edited. typed: the new text, stored in the field's value.
+            onChange = function(typed) field.value = typed end,
             -- Enter in a connection field: starts when everything is filled in.
             onSubmit = function() if self:problem() == nil then self:start() end end,
         })
@@ -172,8 +172,8 @@ function Scene:buildFields(x)
     local note = self.mode == "host"
         and "The other player connects to your IP address and this port.\nOn Windows, allow LOVE through the firewall when asked."
         or "Ask the host for their IP address and port."
-    Label.new({ parent = self.stage, x = x + F.PAD, y = F.Y + #self.fields * F.PITCH + F.NOTE_GAP, w = F.W,
-        h = 70, text = note, size = F.NOTE_FONT, color = K.COLOR.TEXT_MUTED, wrap = true })
+    Label.new({ parent = self.stage, x = x + fieldLayout.PAD, y = fieldLayout.Y + #self.fields * fieldLayout.PITCH + fieldLayout.NOTE_GAP, w = fieldLayout.W,
+        h = 70, text = note, size = fieldLayout.NOTE_FONT, color = Config.COLOR.TEXT_MUTED, wrap = true })
 end
 
 -- Removes the screen.
@@ -189,17 +189,17 @@ end
 
 -- Current text of a connection field. id: "address" or "port".
 function Scene:fieldValue(id)
-    for _, f in ipairs(self.fields) do
-        if f.id == id then return f.value end
+    for _, field in ipairs(self.fields) do
+        if field.id == id then return field.value end
     end
 end
 
 -- Why the duel cannot start yet, or nil when everything is chosen.
 function Scene:problem()
-    local a = self.decks[self.selected[1]]
-    local b = self.decks[self.selected[2]]
-    if not a or (not self.networked and not b) then return "Select a deck" .. (self.networked and "" or " for both players") end
-    local err = validationError(a) or (not self.networked and validationError(b))
+    local deckA = self.decks[self.selected[1]]
+    local deckB = self.decks[self.selected[2]]
+    if not deckA or (not self.networked and not deckB) then return "Select a deck" .. (self.networked and "" or " for both players") end
+    local err = validationError(deckA) or (not self.networked and validationError(deckB))
     if err then return err end
     if self.networked then
         --if not port or port < 1 or port > 65535 then return "Enter a port between 1 and 65535" end
@@ -217,9 +217,9 @@ end
 
 -- Starts the duel (local) or opens the lobby (host / join).
 function Scene:start()
-    local a, b = self.decks[self.selected[1]], self.decks[self.selected[2]]
+    local deckA, deckB = self.decks[self.selected[1]], self.decks[self.selected[2]]
     if self.mode == "local" then
-        self.switch("duel", Session.hotseat(a, b))
+        self.switch("duel", Session.hotseat(deckA, deckB))
         return
     end
     local address = self:fieldValue("address") or ""
@@ -229,7 +229,7 @@ function Scene:start()
     end
 
     saveConfig(address ~= "" and address or loadConfig().address, tostring(port))
-    self.switch("lobby", self.mode, a, address, port)
+    self.switch("lobby", self.mode, deckA, address, port)
 end
 
 -- Tab switches field, Esc goes back. key: LÖVE key name.

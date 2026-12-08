@@ -9,16 +9,16 @@
 -- working and Cards can be built from decoded network data with Card.wrap(). The methods only add
 -- behaviour: type checks, text for the info panels, and visibility rules for hidden information.
 local bit = require("bit")
-local C = require("src.engine.constants")
+local Constants = require("src.engine.constants")
 local text = require("src.engine.text")
 
-local T, L, POS = C.TYPE, C.LOCATION, C.POSITION
+local TYPE, LOCATION, POS = Constants.TYPE, Constants.LOCATION, Constants.POSITION
 local band, bor = bit.band, bit.bor
 
 local Card = {}
 Card.__index = Card
 
-local EXTRA_DECK_TYPES = bor(T.FUSION, T.SYNCHRO, T.XYZ, T.LINK)
+local EXTRA_DECK_TYPES = bor(TYPE.FUSION, TYPE.SYNCHRO, TYPE.XYZ, TYPE.LINK)
 local FACE_DOWN = bor(POS.FACEDOWN_ATTACK, POS.FACEDOWN_DEFENSE)
 local DEFENSE = bor(POS.FACEUP_DEFENSE, POS.FACEDOWN_DEFENSE)
 local LEVEL_MASK = 0xFF -- the low byte of a level field is the level / rank / link rating
@@ -72,39 +72,39 @@ end
 local function has(self, flag) return band(self.type or 0, flag) ~= 0 end
 
 -- True for monster cards.
-function Card:isMonster() return has(self, T.MONSTER) end
+function Card:isMonster() return has(self, TYPE.MONSTER) end
 -- True for spell cards.
-function Card:isSpell() return has(self, T.SPELL) end
+function Card:isSpell() return has(self, TYPE.SPELL) end
 -- True for trap cards.
-function Card:isTrap() return has(self, T.TRAP) end
+function Card:isTrap() return has(self, TYPE.TRAP) end
 -- True for Fusion monsters.
-function Card:isFusion() return has(self, T.FUSION) end
+function Card:isFusion() return has(self, TYPE.FUSION) end
 -- True for Synchro monsters.
-function Card:isSynchro() return has(self, T.SYNCHRO) end
+function Card:isSynchro() return has(self, TYPE.SYNCHRO) end
 -- True for Xyz monsters.
-function Card:isXyz() return has(self, T.XYZ) end
+function Card:isXyz() return has(self, TYPE.XYZ) end
 -- True for Link monsters.
-function Card:isLink() return has(self, T.LINK) end
+function Card:isLink() return has(self, TYPE.LINK) end
 -- True for Pendulum monsters.
-function Card:isPendulum() return has(self, T.PENDULUM) end
+function Card:isPendulum() return has(self, TYPE.PENDULUM) end
 -- True for Token cards.
-function Card:isToken() return has(self, T.TOKEN) end
+function Card:isToken() return has(self, TYPE.TOKEN) end
 
 -- Fusion, Synchro, Xyz and Link monsters live in the Extra Deck.
 function Card:isExtraDeck() return has(self, EXTRA_DECK_TYPES) end
 
--- Which colour family a card frame has (a key of K.COLOR.CARD_TYPE); used when there is no picture.
+-- Which colour family a card frame has (a key of Config.COLOR.CARD_TYPE); used when there is no picture.
 function Card.frameKindOf(cardType)
-    -- True when a type bit mask has the given flag. f: the flag (cardType is taken from the enclosing function).
-    local function flag(f) return band(cardType or 0, f) ~= 0 end
-    if flag(T.SPELL) then return "SPELL" end
-    if flag(T.TRAP) then return "TRAP" end
-    if flag(T.LINK) then return "LINK" end
-    if flag(T.XYZ) then return "XYZ" end
-    if flag(T.SYNCHRO) then return "SYNCHRO" end
-    if flag(T.FUSION) then return "FUSION" end
-    if flag(T.RITUAL) then return "RITUAL" end
-    if flag(T.EFFECT) then return "EFFECT" end
+    -- True when a type bit mask has the given flag. typeFlag: the flag (cardType is taken from the enclosing function).
+    local function flag(typeFlag) return band(cardType or 0, typeFlag) ~= 0 end
+    if flag(TYPE.SPELL) then return "SPELL" end
+    if flag(TYPE.TRAP) then return "TRAP" end
+    if flag(TYPE.LINK) then return "LINK" end
+    if flag(TYPE.XYZ) then return "XYZ" end
+    if flag(TYPE.SYNCHRO) then return "SYNCHRO" end
+    if flag(TYPE.FUSION) then return "FUSION" end
+    if flag(TYPE.RITUAL) then return "RITUAL" end
+    if flag(TYPE.EFFECT) then return "EFFECT" end
     return "NORMAL"
 end
 
@@ -205,7 +205,7 @@ end
 
 -- A monster lying in defense position (face-up or face-down).
 function Card:isDefense()
-    return self.location == L.MZONE and band(self.position or 0, DEFENSE) ~= 0
+    return self.location == LOCATION.MZONE and band(self.position or 0, DEFENSE) ~= 0
 end
 
 -- (These duel-state methods only read fields, so they also work as Card.isVisibleTo(plainTable, viewer).)
@@ -214,8 +214,8 @@ end
 function Card:isVisibleTo(viewer)
     if self.controller == viewer then return true end
     local location = self.location
-    if location == L.GRAVE then return true end
-    if location == L.HAND or location == L.DECK or location == L.EXTRA then return false end
+    if location == LOCATION.GRAVE then return true end
+    if location == LOCATION.HAND or location == LOCATION.DECK or location == LOCATION.EXTRA then return false end
     return not Card.isFaceDown(self)
 end
 
@@ -229,8 +229,8 @@ function Card:censoredFor(viewer)
         }
     end
     local copy = {}
-    for k, v in pairs(self) do
-        if k ~= "info" then copy[k] = v end
+    for key, value in pairs(self) do
+        if key ~= "info" then copy[key] = value end
     end
     return copy
 end

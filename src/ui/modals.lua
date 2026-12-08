@@ -5,10 +5,11 @@
 --   hoverCode       code of the card under the mouse, for the card info panel (or nil)
 --   wheelmoved(dx, dy)   optional, scrolls card lists
 --   automation()    list of { role, label, enabled, run } actions, used by tests and src/game/uisim.lua
--- Sizes and colours come from K.MODAL / K.COLOR in src/engine/luaconstants.lua.
+-- Sizes and colours come from Config.MODAL / Config.COLOR in src/config.lua.
 local bit = require("bit")
 local UI = require("src.ui.ui")
-local K = require("src.engine.luaconstants")
+local Config = require("src.config")
+local Constants = require("src.engine.constants")
 local db = require("src.engine.db")
 local text = require("src.engine.text")
 local announce = require("src.engine.announce")
@@ -19,7 +20,7 @@ local CardGrid = require("src.ui.widgets.cardgrid")
 local TextField = require("src.ui.widgets.textfield")
 
 local Modals = {}
-local M = K.MODAL
+local MODAL = Config.MODAL
 
 -- Common behaviour of every modal object.
 local Modal = {}
@@ -42,7 +43,7 @@ end
 
 -- Mouse wheel over the modal (only card lists scroll).
 function Modal:wheelmoved(_, dy)
-    if self.grid then self.grid:scrollBy(-dy * M.CARD_LIST.SCROLL_STEP) end
+    if self.grid then self.grid:scrollBy(-dy * MODAL.CARD_LIST.SCROLL_STEP) end
 end
 
 -- The actions a test driver can take, as { role, label, enabled, run }.
@@ -54,31 +55,31 @@ function Modal:automation() return self.actions or {} end
 
 -- opts: title, text (optional message), options = { {label=, value=, enabled=} }, onChoose(value), width
 function Modals.choice(opts)
-    local S = M.CHOICE
-    local width = opts.width or S.WIDTH
-    local innerW = width - S.PAD * 2
-    local titleH = math.ceil(UI.lineHeight(S.TITLE_FONT))
-    local textH = opts.text and math.ceil(UI.wrappedHeight(opts.text, S.TEXT_FONT, innerW)) or 0
-    local height = S.EXTRA_HEIGHT + titleH + S.GAP + (textH > 0 and textH + S.GAP or 0)
-        + #opts.options * S.BUTTON_PITCH + S.PAD_BOTTOM
+    local layout = MODAL.CHOICE
+    local width = opts.width or layout.WIDTH
+    local innerW = width - layout.PAD * 2
+    local titleH = math.ceil(UI.lineHeight(layout.TITLE_FONT))
+    local textH = opts.text and math.ceil(UI.wrappedHeight(opts.text, layout.TEXT_FONT, innerW)) or 0
+    local height = layout.EXTRA_HEIGHT + titleH + layout.GAP + (textH > 0 and textH + layout.GAP or 0)
+        + #opts.options * layout.BUTTON_PITCH + layout.PAD_BOTTOM
 
     local dialog = Dialog.new({ w = width, h = height })
     local self = newModal(dialog)
-    local cy = S.PAD_TOP
-    Label.new({ parent = dialog.panel, x = S.PAD, y = cy, w = innerW, h = titleH, text = opts.title or "",
-        size = S.TITLE_FONT, color = K.COLOR.TITLE, align = "center" })
-    cy = cy + titleH + S.GAP
+    local cursorY = layout.PAD_TOP
+    Label.new({ parent = dialog.panel, x = layout.PAD, y = cursorY, w = innerW, h = titleH, text = opts.title or "",
+        size = layout.TITLE_FONT, color = Config.COLOR.TITLE, align = "center" })
+    cursorY = cursorY + titleH + layout.GAP
     if textH > 0 then
-        Label.new({ parent = dialog.panel, x = S.PAD, y = cy, w = innerW, h = textH, text = opts.text,
-            size = S.TEXT_FONT, color = K.COLOR.TEXT_SOFT, align = "center", wrap = true })
-        cy = cy + textH + S.GAP
+        Label.new({ parent = dialog.panel, x = layout.PAD, y = cursorY, w = innerW, h = textH, text = opts.text,
+            size = layout.TEXT_FONT, color = Config.COLOR.TEXT_SOFT, align = "center", wrap = true })
+        cursorY = cursorY + textH + layout.GAP
     end
 
     self.actions = {}
     for i, option in ipairs(opts.options) do
         local button = Button.new({
-            parent = dialog.panel, x = S.BUTTON_INSET, y = cy, w = width - S.BUTTON_INSET * 2, h = S.BUTTON_H,
-            label = option.label, size = S.BUTTON_FONT, enabled = option.enabled ~= false,
+            parent = dialog.panel, x = layout.BUTTON_INSET, y = cursorY, w = width - layout.BUTTON_INSET * 2, h = layout.BUTTON_H,
+            label = option.label, size = layout.BUTTON_FONT, enabled = option.enabled ~= false,
             -- Option button click: reports the option's value through opts.onChoose.
             onClick = function() opts.onChoose(option.value) end,
         })
@@ -86,7 +87,7 @@ function Modals.choice(opts)
         self.actions[i] = { role = "option", label = option.label, enabled = option.enabled ~= false,
             -- Test hook: clicks this option's button.
             run = function() button:click() end }
-        cy = cy + S.BUTTON_PITCH
+        cursorY = cursorY + layout.BUTTON_PITCH
     end
     return self
 end
@@ -98,14 +99,14 @@ end
 -- opts: title (string or function), subtitle, items = { {code=, faceDown=, caption=, selected=, enabled=, badge=} },
 --       onItem(index), buttons = { {label=, enabled=bool|fn, action=fn} }, closeable (adds Close), onClose
 function Modals.cardList(opts)
-    local S = M.CARD_LIST
-    local IW, IH, GAP, capH = S.ITEM_W, S.ITEM_H, S.GAP, S.CAPTION_H
-    local panelW = math.min(UI.W - S.SCREEN_MARGIN, S.MAX_W)
-    local cols = math.max(1, math.floor((panelW - S.SIDE_PAD + GAP) / (IW + GAP)))
+    local layout = MODAL.CARD_LIST
+    local itemW, itemH, GAP, capH = layout.ITEM_W, layout.ITEM_H, layout.GAP, layout.CAPTION_H
+    local panelW = math.min(UI.W - layout.SCREEN_MARGIN, layout.MAX_W)
+    local cols = math.max(1, math.floor((panelW - layout.SIDE_PAD + GAP) / (itemW + GAP)))
     local rows = math.ceil(#opts.items / cols)
-    local gridH = rows * (IH + capH + GAP)
-    local viewH = math.min(gridH, UI.H - S.SCREEN_MARGIN - S.RESERVED_H)
-    local panelH = S.HEADER_H + viewH + S.FOOTER_H
+    local gridH = rows * (itemH + capH + GAP)
+    local viewH = math.min(gridH, UI.H - layout.SCREEN_MARGIN - layout.RESERVED_H)
+    local panelH = layout.HEADER_H + viewH + layout.FOOTER_H
 
     local dialog = Dialog.new({ w = panelW, h = panelH })
     local self = newModal(dialog)
@@ -113,22 +114,22 @@ function Modals.cardList(opts)
     -- Title text: opts.title may be a string or a function returning one. Returns the string.
     local function currentTitle() return type(opts.title) == "function" and opts.title() or opts.title or "" end
 
-    local title = Label.new({ parent = dialog.panel, x = S.PAD, y = S.TITLE_Y, w = panelW - S.PAD * 2,
-        h = math.ceil(UI.lineHeight(S.TITLE_FONT)), text = currentTitle(), size = S.TITLE_FONT,
-        color = K.COLOR.TITLE, align = "center" })
+    local title = Label.new({ parent = dialog.panel, x = layout.PAD, y = layout.TITLE_Y, w = panelW - layout.PAD * 2,
+        h = math.ceil(UI.lineHeight(layout.TITLE_FONT)), text = currentTitle(), size = layout.TITLE_FONT,
+        color = Config.COLOR.TITLE, align = "center" })
     if opts.subtitle then
-        Label.new({ parent = dialog.panel, x = S.PAD, y = S.SUBTITLE_Y, w = panelW - S.PAD * 2,
-            h = math.ceil(UI.lineHeight(S.SUBTITLE_FONT)), text = opts.subtitle, size = S.SUBTITLE_FONT,
-            color = K.COLOR.TEXT_BLURB, align = "center" })
+        Label.new({ parent = dialog.panel, x = layout.PAD, y = layout.SUBTITLE_Y, w = panelW - layout.PAD * 2,
+            h = math.ceil(UI.lineHeight(layout.SUBTITLE_FONT)), text = opts.subtitle, size = layout.SUBTITLE_FONT,
+            color = Config.COLOR.TEXT_BLURB, align = "center" })
     end
 
-    local gridW = cols * (IW + GAP) - GAP
-    local startX = S.CLIP_LEFT + (panelW - S.SIDE_PAD - gridW) / 2
+    local gridW = cols * (itemW + GAP) - GAP
+    local startX = layout.CLIP_LEFT + (panelW - layout.SIDE_PAD - gridW) / 2
     self.grid = CardGrid.new({
-        parent = dialog.panel, x = S.PAD - S.CLIP_LEFT, y = S.GRID_Y - S.CLIP_TOP,
-        w = panelW - S.PAD + S.CLIP_LEFT - S.CLIP_RIGHT, h = viewH + S.CLIP_TOP,
-        columns = cols, cardW = IW, cardH = IH, pitchX = IW + GAP, pitchY = IH + capH + GAP,
-        origin = { x = startX, y = S.CLIP_TOP }, caption = capH, captionFont = S.CAPTION_FONT, badgeOffset = S.BADGE_OFFSET,
+        parent = dialog.panel, x = layout.PAD - layout.CLIP_LEFT, y = layout.GRID_Y - layout.CLIP_TOP,
+        w = panelW - layout.PAD + layout.CLIP_LEFT - layout.CLIP_RIGHT, h = viewH + layout.CLIP_TOP,
+        columns = cols, cardW = itemW, cardH = itemH, pitchX = itemW + GAP, pitchY = itemH + capH + GAP,
+        origin = { x = startX, y = layout.CLIP_TOP }, caption = capH, captionFont = layout.CAPTION_FONT, badgeOffset = layout.BADGE_OFFSET,
         highlight = opts.onItem and "SELECTABLE" or nil,
         -- A press on a card of the list: a left click on an enabled card calls opts.onItem(index) after the frame. index: card number; button: mouse button; item: the card entry.
         onPress = function(index, button, _, _, item)
@@ -142,23 +143,23 @@ function Modals.cardList(opts)
 
     -- buttons
     local defs = {}
-    for _, b in ipairs(opts.buttons or {}) do defs[#defs + 1] = b end
+    for _, button in ipairs(opts.buttons or {}) do defs[#defs + 1] = button end
     if opts.closeable then defs[#defs + 1] = { label = "Close", action = opts.onClose } end
-    local bw, bh, bgap = S.BUTTON_W, S.BUTTON_H, S.BUTTON_GAP
-    local total = #defs * bw + (#defs - 1) * bgap
-    local bx = (panelW - total) / 2
+    local buttonW, buttonH, bgap = layout.BUTTON_W, layout.BUTTON_H, layout.BUTTON_GAP
+    local total = #defs * buttonW + (#defs - 1) * bgap
+    local buttonX = (panelW - total) / 2
     self.buttons = {}
     -- Whether a button definition is enabled now. def: { enabled = boolean | function | nil (= enabled) }.
     local function enabledOf(def)
-        local e = def.enabled
-        if type(e) == "function" then e = e() end
-        if e == nil then e = true end
-        return e
+        local enabled = def.enabled
+        if type(enabled) == "function" then enabled = enabled() end
+        if enabled == nil then enabled = true end
+        return enabled
     end
     for i, def in ipairs(defs) do
         self.buttons[i] = Button.new({
-            parent = dialog.panel, x = bx + (i - 1) * (bw + bgap), y = panelH - S.BUTTON_FROM_BOTTOM, w = bw, h = bh,
-            label = def.label, size = S.BUTTON_FONT, enabled = enabledOf(def),
+            parent = dialog.panel, x = buttonX + (i - 1) * (buttonW + bgap), y = panelH - layout.BUTTON_FROM_BOTTOM, w = buttonW, h = buttonH,
+            label = def.label, size = layout.BUTTON_FONT, enabled = enabledOf(def),
             -- Button click: runs the button's action.
             onClick = function() if def.action then def.action() end end,
         })
@@ -201,34 +202,34 @@ end
 
 -- opts: title, entries = { {label=, mask=} }, count, onConfirm(mask)
 function Modals.mask(opts)
-    local S = M.MASK
-    local cols, bw, bh, gap = S.COLUMNS, S.BUTTON_W, S.BUTTON_H, S.GAP
+    local layout = MODAL.MASK
+    local cols, buttonW, buttonH, gap = layout.COLUMNS, layout.BUTTON_W, layout.BUTTON_H, layout.GAP
     local rows = math.ceil(#opts.entries / cols)
-    local width = cols * (bw + gap) + S.PAD * 2
-    local height = S.HEADER_H + rows * (bh + gap) + S.FOOTER_H
+    local width = cols * (buttonW + gap) + layout.PAD * 2
+    local height = layout.HEADER_H + rows * (buttonH + gap) + layout.FOOTER_H
     local dialog = Dialog.new({ w = width, h = height })
     local self = newModal(dialog)
     local chosen = {}
 
     -- number of chosen entries / the combined mask
     local function popcount()
-        local n = 0
-        for _ in pairs(chosen) do n = n + 1 end
-        return n
+        local count = 0
+        for _ in pairs(chosen) do count = count + 1 end
+        return count
     end
     -- Adds up the chosen bit masks. Returns the combined mask.
     local function value()
-        local v = 0
-        for mask in pairs(chosen) do v = v + mask end
-        return v
+        local total = 0
+        for mask in pairs(chosen) do total = total + mask end
+        return total
     end
 
-    Label.new({ parent = dialog.panel, x = S.PAD, y = S.TITLE_Y, w = width - S.PAD * 2,
-        h = math.ceil(UI.lineHeight(S.TITLE_FONT)), text = opts.title, size = S.TITLE_FONT,
-        color = K.COLOR.TITLE, align = "center" })
-    local hint = Label.new({ parent = dialog.panel, x = S.PAD, y = S.HINT_Y, w = width - S.PAD * 2,
-        h = math.ceil(UI.lineHeight(S.HINT_FONT)), text = "", size = S.HINT_FONT,
-        color = K.COLOR.TEXT_LIGHT, align = "center" })
+    Label.new({ parent = dialog.panel, x = layout.PAD, y = layout.TITLE_Y, w = width - layout.PAD * 2,
+        h = math.ceil(UI.lineHeight(layout.TITLE_FONT)), text = opts.title, size = layout.TITLE_FONT,
+        color = Config.COLOR.TITLE, align = "center" })
+    local hint = Label.new({ parent = dialog.panel, x = layout.PAD, y = layout.HINT_Y, w = width - layout.PAD * 2,
+        h = math.ceil(UI.lineHeight(layout.HINT_FONT)), text = "", size = layout.HINT_FONT,
+        color = Config.COLOR.TEXT_LIGHT, align = "center" })
 
     local buttons = {}
     -- Toggles an entry. mask: the entry's bit.
@@ -244,14 +245,14 @@ function Modals.mask(opts)
     for i, entry in ipairs(opts.entries) do
         local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
         buttons[i] = Button.new({
-            parent = dialog.panel, x = S.PAD + col * (bw + gap), y = S.GRID_Y + row * (bh + gap), w = bw, h = bh,
+            parent = dialog.panel, x = layout.PAD + col * (buttonW + gap), y = layout.GRID_Y + row * (buttonH + gap), w = buttonW, h = buttonH,
             -- Toggle button click: flips the bit of this entry in the selection. entry.mask: bit to toggle.
-            label = entry.label, size = S.BUTTON_FONT, onClick = function() toggle(entry.mask) end,
+            label = entry.label, size = layout.BUTTON_FONT, onClick = function() toggle(entry.mask) end,
         })
     end
     local confirm = Button.new({
-        parent = dialog.panel, x = (width - S.CONFIRM_W) / 2, y = height - S.CONFIRM_FROM_BOTTOM,
-        w = S.CONFIRM_W, h = S.CONFIRM_H, label = "Confirm", size = S.CONFIRM_FONT, enabled = false,
+        parent = dialog.panel, x = (width - layout.CONFIRM_W) / 2, y = height - layout.CONFIRM_FROM_BOTTOM,
+        w = layout.CONFIRM_W, h = layout.CONFIRM_H, label = "Confirm", size = layout.CONFIRM_FONT, enabled = false,
         -- Confirm button click: reports the chosen mask through opts.onConfirm.
         onClick = function() opts.onConfirm(value()) end,
     })
@@ -284,7 +285,7 @@ end
 function Modals.maskEntries(names, available)
     local entries = {}
     for _, entry in ipairs(names) do
-        if bit.band(available % K.MASK_32, entry[1]) ~= 0 then
+        if bit.band(available % Constants.MASK_32, entry[1]) ~= 0 then
             entries[#entries + 1] = { label = entry[2], mask = entry[1] }
         end
     end
@@ -297,25 +298,25 @@ end
 
 -- opts: opcodes (from the request), onChoose(code)
 function Modals.announceCard(opts)
-    local S = M.ANNOUNCE
-    local width, height = S.WIDTH, S.HEADER_H + S.MAX_RESULTS * S.ROW_PITCH + S.FOOTER_H
+    local layout = MODAL.ANNOUNCE
+    local width, height = layout.WIDTH, layout.HEADER_H + layout.MAX_RESULTS * layout.ROW_PITCH + layout.FOOTER_H
     local dialog = Dialog.new({ w = width, h = height })
     local self = newModal(dialog)
     self.query, self.results = "", {}
 
-    Label.new({ parent = dialog.panel, x = S.TITLE_PAD, y = S.TITLE_Y, w = width - S.TITLE_PAD * 2,
-        h = math.ceil(UI.lineHeight(S.TITLE_FONT)), text = "Declare a card", size = S.TITLE_FONT,
-        color = K.COLOR.TITLE, align = "center" })
+    Label.new({ parent = dialog.panel, x = layout.TITLE_PAD, y = layout.TITLE_Y, w = width - layout.TITLE_PAD * 2,
+        h = math.ceil(UI.lineHeight(layout.TITLE_FONT)), text = "Declare a card", size = layout.TITLE_FONT,
+        color = Config.COLOR.TITLE, align = "center" })
 
     local rowButtons = {}
     -- Re-runs the search for the text in the box and fills the result rows.
     local function refreshResults()
         self.results = {}
-        if #self.query >= S.MIN_QUERY then
-            for _, card in ipairs(db.searchByName(self.query, S.SEARCH_LIMIT)) do
+        if #self.query >= layout.MIN_QUERY then
+            for _, card in ipairs(db.searchByName(self.query, layout.SEARCH_LIMIT)) do
                 if announce.isDeclarable(card, opts.opcodes) then
                     self.results[#self.results + 1] = card
-                    if #self.results >= S.MAX_RESULTS then break end
+                    if #self.results >= layout.MAX_RESULTS then break end
                 end
             end
         end
@@ -327,17 +328,17 @@ function Modals.announceCard(opts)
     end
 
     self.field = TextField.new({
-        parent = dialog.panel, x = S.PAD, y = S.INPUT_Y, w = width - S.PAD * 2, h = S.INPUT_H, size = S.INPUT_FONT,
-        placeholder = "Type at least " .. S.MIN_QUERY .. " letters of the name...",
-        -- The search text changed. t: the new text; the result list is refreshed.
-        onChange = function(t) self.query = t; refreshResults() end,
+        parent = dialog.panel, x = layout.PAD, y = layout.INPUT_Y, w = width - layout.PAD * 2, h = layout.INPUT_H, size = layout.INPUT_FONT,
+        placeholder = "Type at least " .. layout.MIN_QUERY .. " letters of the name...",
+        -- The search text changed. query: the new text; the result list is refreshed.
+        onChange = function(query) self.query = query; refreshResults() end,
     })
     self.field:focus()
 
-    for i = 1, S.MAX_RESULTS do
+    for i = 1, layout.MAX_RESULTS do
         rowButtons[i] = require("src.ui.widgets.listrow").new({
-            parent = dialog.panel, x = S.PAD, y = S.ROWS_Y + (i - 1) * S.ROW_PITCH, w = width - S.PAD * 2, h = S.ROW_H,
-            label = "", size = S.ROW_FONT,
+            parent = dialog.panel, x = layout.PAD, y = layout.ROWS_Y + (i - 1) * layout.ROW_PITCH, w = width - layout.PAD * 2, h = layout.ROW_H,
+            label = "", size = layout.ROW_FONT,
             -- A result row was clicked: announces that card. (Row i of the result list.)
             onClick = function()
                 local card = self.results[i]
@@ -352,8 +353,8 @@ function Modals.announceCard(opts)
         local hovered
         local mx, my = UI.mouse()
         for i, button in ipairs(rowButtons) do
-            local e = button.element
-            if self.results[i] and mx >= e.x and mx <= e.x + e.width and my >= e.y and my <= e.y + e.height then
+            local element = button.element
+            if self.results[i] and mx >= element.x and mx <= element.x + element.width and my >= element.y and my <= element.y + element.height then
                 hovered = self.results[i].code
             end
         end

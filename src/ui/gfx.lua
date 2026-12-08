@@ -1,11 +1,11 @@
 -- Rendering helpers for custom-drawn parts of the UI: fonts, card images, sleeves and card drawing.
 -- Layout, buttons, text and fields are FlexLove widgets (src/ui/widgets); this file only paints cards.
 local bit = require("bit")
-local C = require("src.engine.constants")
+local Constants = require("src.engine.constants")
 local db = require("src.engine.db")
 local Card = require("src.engine.card")
 local files = require("src.engine.files")
-local K = require("src.engine.luaconstants")
+local Config = require("src.config")
 
 local gfx = {}
 
@@ -14,50 +14,50 @@ local gfx = {}
 ----------------------------------------------------------------------------------------------
 
 local fonts = {}
--- Returns the (cached) font of a size. size: font height in pixels; uses K.FONT.PATH when that file exists.
+-- Returns the (cached) font of a size. size: font height in pixels; uses Config.FONT.PATH when that file exists.
 function gfx.font(size)
-    local f = fonts[size]
-    if not f then
-        -- Use K.FONT.PATH when that file exists, otherwise LÖVE's built-in font.
-        local path = K.FONT.PATH
+    local font = fonts[size]
+    if not font then
+        -- Use Config.FONT.PATH when that file exists, otherwise LÖVE's built-in font.
+        local path = Config.FONT.PATH
         if path and love.filesystem.getInfo(path, "file") then
-            f = love.graphics.newFont(path, size)
+            font = love.graphics.newFont(path, size)
         else
-            f = love.graphics.newFont(size)
+            font = love.graphics.newFont(size)
         end
-        fonts[size] = f
+        fonts[size] = font
     end
-    return f
+    return font
 end
 
 ----------------------------------------------------------------------------------------------
 -- Geometry and colour helpers
 ----------------------------------------------------------------------------------------------
 
--- True when a point is inside a rectangle. rect: { x, y, w, h }; x, y: the point (same coordinate space as rect).
+-- True when a point is inside a rectangle. rect: { x, y, width, h }; x, y: the point (same coordinate space as rect).
 function gfx.inside(rect, x, y)
     return x >= rect.x and x <= rect.x + rect.w and y >= rect.y and y <= rect.y + rect.h
 end
 
--- Sets the draw colour from a palette entry ({ r, g, b [, a] }); `alpha` overrides the entry's own.
-function gfx.color(c, alpha)
-    love.graphics.setColor(c[1], c[2], c[3], alpha or c[4] or 1)
+-- Sets the draw colour from a palette entry ({ red, green, b [, a] }); `alpha` overrides the entry's own.
+function gfx.color(color, alpha)
+    love.graphics.setColor(color[1], color[2], color[3], alpha or color[4] or 1)
 end
 
 -- Clips drawing to a rectangle in stage pixels (inside any clip that is already active).
 -- Pair every gfx.pushClip with a gfx.popClip. (UI.beginStage makes setScissor work in stage pixels.)
 local clipStack = {}
 
--- x, y, w, h: the clip rectangle in stage pixels.
-function gfx.pushClip(x, y, w, h)
-    local ox, oy, ow, oh = love.graphics.getScissor()
-    clipStack[#clipStack + 1] = { ox, oy, ow, oh }
-    if ox then
-        local x2, y2 = math.min(x + w, ox + ow), math.min(y + h, oy + oh)
-        x, y = math.max(x, ox), math.max(y, oy)
-        w, h = math.max(0, x2 - x), math.max(0, y2 - y)
+-- x, y, width, height: the clip rectangle in stage pixels.
+function gfx.pushClip(x, y, width, height)
+    local clipX, clipY, clipWidth, clipHeight = love.graphics.getScissor()
+    clipStack[#clipStack + 1] = { clipX, clipY, clipWidth, clipHeight }
+    if clipX then
+        local right, bottom = math.min(x + width, clipX + clipWidth), math.min(y + height, clipY + clipHeight)
+        x, y = math.max(x, clipX), math.max(y, clipY)
+        width, height = math.max(0, right - x), math.max(0, bottom - y)
     end
-    love.graphics.setScissor(x, y, w, h)
+    love.graphics.setScissor(x, y, width, height)
 end
 
 -- Restores the clip that was active before the matching gfx.pushClip.
@@ -78,13 +78,13 @@ local images = {}
 local picIndex, cover
 
 -- Folders under assets/pics that hold something other than card art (field backgrounds).
-gfx.ignoredPicDirs = K.PATH.IGNORED_PIC_DIRS
+gfx.ignoredPicDirs = Config.PATH.IGNORED_PIC_DIRS
 
 -- Card art is found by file name (<code>.jpg/.jpeg/.png) anywhere under assets/pics, subfolders
 -- included. Duplicates: the file closest to the root wins, and .jpg wins over .png.
 local function indexPics()
     picIndex = files.index(
-        K.PATH.PICS,
+        Config.PATH.PICS,
         -- Index key function: strips jpg/jpeg/png extensions so images are looked up by base name. name: file name.
         function(name)
             local base, ext = name:match("^(.+)%.(%w+)$")
@@ -103,7 +103,7 @@ end
 local function loadImage(path)
     local ok, image = pcall(love.graphics.newImage, path)
     if not ok then return nil end
-    image:setFilter(K.CARD.FILTER, K.CARD.FILTER)
+    image:setFilter(Config.CARD.FILTER, Config.CARD.FILTER)
     return image
 end
 
@@ -142,7 +142,7 @@ local function indexSleeves()
         local base, ext = name:match("^(.+)%.(%w+)$")
         if base and (ext:lower() == "png" or ext:lower() == "jpg" or ext:lower() == "jpeg") then return base end
     end
-    for _, dir in ipairs(K.PATH.SLEEVES) do
+    for _, dir in ipairs(Config.PATH.SLEEVES) do
         if love.filesystem.getInfo(dir, "directory") then
             for key, path in pairs(files.index(dir, keyOf)) do
                 if not sleeveIndex[key] then
@@ -187,7 +187,7 @@ local function sleeveImage(name)
     end
     if cover == nil then
         if not picIndex then indexPics() end
-        local path = picIndex[K.PATH.COVER_NAME]
+        local path = picIndex[Config.PATH.COVER_NAME]
         cover = path and loadImage(path) or false
     end
     return cover or nil
@@ -203,55 +203,55 @@ end
 ----------------------------------------------------------------------------------------------
 
 
--- Returns the r, g, b colour of a card type. t: card type bit flags (as stored in the card database).
-function gfx.typeColor(t)
-    local c = K.COLOR.CARD_TYPE[Card.frameKindOf(t)]
-    return c[1], c[2], c[3]
+-- Returns the red, green, b colour of a card type. cardType: card type bit flags (as stored in the card database).
+function gfx.typeColor(cardType)
+    local color = Config.COLOR.CARD_TYPE[Card.frameKindOf(cardType)]
+    return color[1], color[2], color[3]
 end
 
 -- Alpha applied by every card draw below (set by gfx.drawCardAt for fades).
 local alpha = 1
 
 -- Card back using a sleeve (see gfx.setSleeve); `sleeve` is an optional sleeve name.
-function gfx.drawBack(x, y, w, h, sleeve)
+function gfx.drawBack(x, y, width, height, sleeve)
     local image = sleeveImage(sleeve)
     if image then
         love.graphics.setColor(1, 1, 1, alpha)
-        love.graphics.draw(image, x, y, 0, w / image:getWidth(), h / image:getHeight())
+        love.graphics.draw(image, x, y, 0, width / image:getWidth(), height / image:getHeight())
         return
     end
-    local B = K.CARD.BACK
-    love.graphics.setColor(B.FILL[1], B.FILL[2], B.FILL[3], alpha)
-    love.graphics.rectangle("fill", x, y, w, h, K.CARD.CORNER, K.CARD.CORNER)
-    love.graphics.setColor(B.BORDER[1], B.BORDER[2], B.BORDER[3], alpha)
-    love.graphics.rectangle("line", x + B.INSET, y + B.INSET, w - B.INSET * 2, h - B.INSET * 2, K.CARD.CORNER, K.CARD.CORNER)
-    love.graphics.setColor(B.OVAL_FILL[1], B.OVAL_FILL[2], B.OVAL_FILL[3], alpha)
-    love.graphics.ellipse("fill", x + w / 2, y + h / 2, w * B.OVAL_W, h * B.OVAL_H)
-    love.graphics.setColor(B.OVAL_LINE[1], B.OVAL_LINE[2], B.OVAL_LINE[3], alpha)
-    love.graphics.ellipse("line", x + w / 2, y + h / 2, w * B.OVAL_W, h * B.OVAL_H)
+    local backStyle = Config.CARD.BACK
+    love.graphics.setColor(backStyle.FILL[1], backStyle.FILL[2], backStyle.FILL[3], alpha)
+    love.graphics.rectangle("fill", x, y, width, height, Config.CARD.CORNER, Config.CARD.CORNER)
+    love.graphics.setColor(backStyle.BORDER[1], backStyle.BORDER[2], backStyle.BORDER[3], alpha)
+    love.graphics.rectangle("line", x + backStyle.INSET, y + backStyle.INSET, width - backStyle.INSET * 2, height - backStyle.INSET * 2, Config.CARD.CORNER, Config.CARD.CORNER)
+    love.graphics.setColor(backStyle.OVAL_FILL[1], backStyle.OVAL_FILL[2], backStyle.OVAL_FILL[3], alpha)
+    love.graphics.ellipse("fill", x + width / 2, y + height / 2, width * backStyle.OVAL_W, height * backStyle.OVAL_H)
+    love.graphics.setColor(backStyle.OVAL_LINE[1], backStyle.OVAL_LINE[2], backStyle.OVAL_LINE[3], alpha)
+    love.graphics.ellipse("line", x + width / 2, y + height / 2, width * backStyle.OVAL_W, height * backStyle.OVAL_H)
 end
 
 -- Face-up card art; falls back to a coloured text frame when the image is missing.
-function gfx.drawFace(code, x, y, w, h)
+function gfx.drawFace(code, x, y, width, height)
     local image = gfx.cardImage(code)
     if image then
         love.graphics.setColor(1, 1, 1, alpha)
-        love.graphics.draw(image, x, y, 0, w / image:getWidth(), h / image:getHeight())
+        love.graphics.draw(image, x, y, 0, width / image:getWidth(), height / image:getHeight())
         return
     end
     local info = db.getCard(code)
-    local F, corner = K.CARD.FRAME, K.CARD.CORNER
-    local r, g, b = gfx.typeColor(info and info.type)
-    love.graphics.setColor(r, g, b, alpha)
-    love.graphics.rectangle("fill", x, y, w, h, corner, corner)
-    love.graphics.setColor(0, 0, 0, F.HEADER_ALPHA * alpha)
-    love.graphics.rectangle("fill", x + F.INSET, y + F.INSET, w - F.INSET * 2, h * F.HEADER_HEIGHT, F.HEADER_RADIUS, F.HEADER_RADIUS)
+    local frameStyle, corner = Config.CARD.FRAME, Config.CARD.CORNER
+    local red, green, blue = gfx.typeColor(info and info.type)
+    love.graphics.setColor(red, green, blue, alpha)
+    love.graphics.rectangle("fill", x, y, width, height, corner, corner)
+    love.graphics.setColor(0, 0, 0, frameStyle.HEADER_ALPHA * alpha)
+    love.graphics.rectangle("fill", x + frameStyle.INSET, y + frameStyle.INSET, width - frameStyle.INSET * 2, height * frameStyle.HEADER_HEIGHT, frameStyle.HEADER_RADIUS, frameStyle.HEADER_RADIUS)
     love.graphics.setColor(1, 1, 1, alpha)
-    local f = gfx.font(math.min(F.MAX_FONT, math.max(F.MIN_FONT, math.floor(w / F.FONT_DIVISOR))))
-    love.graphics.setFont(f)
-    love.graphics.printf(info and info.name or ("#" .. code), x + F.NAME_PAD_X, y + F.NAME_PAD_Y, w - F.NAME_PAD_X * 2, "center")
-    love.graphics.setColor(0, 0, 0, F.BORDER_ALPHA * alpha)
-    love.graphics.rectangle("line", x, y, w, h, corner, corner)
+    local font = gfx.font(math.min(frameStyle.MAX_FONT, math.max(frameStyle.MIN_FONT, math.floor(width / frameStyle.FONT_DIVISOR))))
+    love.graphics.setFont(font)
+    love.graphics.printf(info and info.name or ("#" .. code), x + frameStyle.NAME_PAD_X, y + frameStyle.NAME_PAD_Y, width - frameStyle.NAME_PAD_X * 2, "center")
+    love.graphics.setColor(0, 0, 0, frameStyle.BORDER_ALPHA * alpha)
+    love.graphics.rectangle("line", x, y, width, height, corner, corner)
 end
 
 -- Draws a card of size w x h centred at cx, cy. This is the single place a card is rendered, so
@@ -263,13 +263,13 @@ end
 --              card is edge-on at 0.5 and shows the other side past it)
 --   rotated    quarter turn (defense position); rotation = angle in radians instead
 --   scale, alpha, shadow (offset in pixels), dim (true or 0..1 darkness), sleeve (name)
-function gfx.drawCardAt(code, cx, cy, w, h, opts)
+function gfx.drawCardAt(code, cx, cy, width, height, opts)
     opts = opts or {}
     local down = opts.faceDown or not code or code == 0
-    local sx = 1
+    local scaleX = 1
     if opts.flip and opts.flip ~= 0 then
-        sx = math.abs(math.cos(opts.flip * math.pi))
-        if opts.flip > K.CARD.FLIP_HALF then down = not down end
+        scaleX = math.abs(math.cos(opts.flip * math.pi))
+        if opts.flip > Config.CARD.FLIP_HALF then down = not down end
     end
     local scale = opts.scale or 1
     local previous = alpha
@@ -277,56 +277,56 @@ function gfx.drawCardAt(code, cx, cy, w, h, opts)
 
     love.graphics.push()
     love.graphics.translate(cx, cy)
-    local rotation = opts.rotation or (opts.rotated and K.BOARD.DEFENSE_ROTATION or 0)
+    local rotation = opts.rotation or (opts.rotated and Config.BOARD.DEFENSE_ROTATION or 0)
     if opts.opponent then
-        rotation = rotation + K.BOARD.OPPONENT_ROTATION
+        rotation = rotation + Config.BOARD.OPPONENT_ROTATION
     end
     love.graphics.rotate(rotation)
-    love.graphics.scale(sx * scale, scale)
+    love.graphics.scale(scaleX * scale, scale)
     if opts.shadow and opts.shadow > 0 then
-        love.graphics.setColor(0, 0, 0, K.CARD.SHADOW_ALPHA * alpha)
-        love.graphics.rectangle("fill", -w / 2 + opts.shadow, -h / 2 + opts.shadow, w, h, K.CARD.SHADOW_RADIUS, K.CARD.SHADOW_RADIUS)
+        love.graphics.setColor(0, 0, 0, Config.CARD.SHADOW_ALPHA * alpha)
+        love.graphics.rectangle("fill", -width / 2 + opts.shadow, -height / 2 + opts.shadow, width, height, Config.CARD.SHADOW_RADIUS, Config.CARD.SHADOW_RADIUS)
     end
     if down then
-        gfx.drawBack(-w / 2, -h / 2, w, h, opts.sleeve)
+        gfx.drawBack(-width / 2, -height / 2, width, height, opts.sleeve)
     else
-        gfx.drawFace(code, -w / 2, -h / 2, w, h)
+        gfx.drawFace(code, -width / 2, -height / 2, width, height)
     end
-    local dim = opts.dim == true and K.CARD.DIM_AMOUNT or (type(opts.dim) == "number" and opts.dim or 0)
+    local dim = opts.dim == true and Config.CARD.DIM_AMOUNT or (type(opts.dim) == "number" and opts.dim or 0)
     if dim > 0 then
         love.graphics.setColor(0, 0, 0, dim * alpha)
-        love.graphics.rectangle("fill", -w / 2, -h / 2, w, h)
+        love.graphics.rectangle("fill", -width / 2, -height / 2, width, height)
     end
     love.graphics.pop()
     alpha = previous
 end
 
 -- Rectangle outline helper for highlights.
-function gfx.outline(x, y, w, h, r, g, b, width)
-    local O = K.UI.OUTLINE
-    love.graphics.setLineWidth(width or O.WIDTH)
-    love.graphics.setColor(r, g, b)
-    love.graphics.rectangle("line", x - O.MARGIN, y - O.MARGIN, w + O.MARGIN * 2, h + O.MARGIN * 2, O.RADIUS, O.RADIUS)
+function gfx.outline(x, y, width, height, red, green, blue, lineWidth)
+    local outlineStyle = Config.UI.OUTLINE
+    love.graphics.setLineWidth(lineWidth or outlineStyle.WIDTH)
+    love.graphics.setColor(red, green, blue)
+    love.graphics.rectangle("line", x - outlineStyle.MARGIN, y - outlineStyle.MARGIN, width + outlineStyle.MARGIN * 2, height + outlineStyle.MARGIN * 2, outlineStyle.RADIUS, outlineStyle.RADIUS)
     love.graphics.setLineWidth(1)
 end
 
--- Same, with a colour from K.COLOR.HIGHLIGHT (SELECTABLE, SELECTED, TARGET).
-function gfx.highlight(kind, x, y, w, h, width)
-    local c = K.COLOR.HIGHLIGHT[kind]
-    gfx.outline(x, y, w, h, c[1], c[2], c[3], width)
+-- Same, with a colour from Config.COLOR.HIGHLIGHT (SELECTABLE, SELECTED, TARGET).
+function gfx.highlight(kind, x, y, width, height, lineWidth)
+    local color = Config.COLOR.HIGHLIGHT[kind]
+    gfx.outline(x, y, width, height, color[1], color[2], color[3], lineWidth)
 end
 
 -- Small rounded badge with text.
-function gfx.badge(label, x, y, r, g, b)
-    local B = K.UI.BADGE
-    local f = gfx.font(B.FONT)
-    love.graphics.setFont(f)
-    local w = f:getWidth(label) + B.PAD_X * 2
-    love.graphics.setColor(r or 0, g or 0, b or 0, B.ALPHA)
-    love.graphics.rectangle("fill", x, y, w, B.HEIGHT, B.RADIUS, B.RADIUS)
+function gfx.badge(label, x, y, red, green, blue)
+    local badgeStyle = Config.UI.BADGE
+    local font = gfx.font(badgeStyle.FONT)
+    love.graphics.setFont(font)
+    local width = font:getWidth(label) + badgeStyle.PAD_X * 2
+    love.graphics.setColor(red or 0, green or 0, blue or 0, badgeStyle.ALPHA)
+    love.graphics.rectangle("fill", x, y, width, badgeStyle.HEIGHT, badgeStyle.RADIUS, badgeStyle.RADIUS)
     love.graphics.setColor(1, 1, 1)
-    love.graphics.print(label, x + B.PAD_X, y + B.TEXT_Y)
-    return w
+    love.graphics.print(label, x + badgeStyle.PAD_X, y + badgeStyle.TEXT_Y)
+    return width
 end
 
 return gfx

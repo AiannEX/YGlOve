@@ -4,12 +4,12 @@
 --   duel:start()
 --   local status, messages = duel:run()   -- messages = { { type = 4, data = "<bytes>" }, ... }
 --   duel:setResponse(0)
-local engine = require("src.engine.ffi")
+local native = require("src.engine.ffi")
 local db = require("src.engine.db")
-local constant = require("src.engine.constants")
+local Constants = require("src.engine.constants")
 local files = require("src.engine.files")
 
-local ffi, core, paths = engine.ffi, engine.core, engine.paths
+local ffi, core, paths = native.ffi, native.core, native.paths
 
 local Duel = {}
 Duel.__index = Duel
@@ -191,7 +191,7 @@ function Duel.version()
 end
 
 -- Options (all optional):
---   seed = {n1, n2, n3, n4} (non-zero), flags = number/cdata (default constant.DUEL_MODE_MR5),
+--   seed = {n1, n2, n3, n4} (non-zero), flags = number/cdata (default Constants.DUEL_MODE_MR5),
 --   lp, startHand, draw = defaults for both players, team1 / team2 = { lp, startHand, draw },
 --   unsafeLibraries = boolean (default false)
 function Duel.new(opts)
@@ -200,20 +200,20 @@ function Duel.new(opts)
     if not db.isOpen() then db.openDirectory() end
 
     local options = ffi.new("OCG_DuelOptions[1]")
-    local o = options[0]
+    local duelOptions = options[0]
 
     local seed = opts.seed or randomSeed()
-    for i = 0, 3 do o.seed[i] = seed[i + 1] end
+    for i = 0, 3 do duelOptions.seed[i] = seed[i + 1] end
 
-    o.flags = opts.flags or constant.DUEL_MODE_MR5
-    configurePlayer(o.team1, opts.team1, opts)
-    configurePlayer(o.team2, opts.team2, opts)
+    duelOptions.flags = opts.flags or Constants.DUEL_MODE_MR5
+    configurePlayer(duelOptions.team1, opts.team1, opts)
+    configurePlayer(duelOptions.team2, opts.team2, opts)
 
-    o.cardReader = cardReader
-    o.scriptReader = scriptReader
-    o.logHandler = logHandler
-    o.cardReaderDone = cardReaderDone
-    o.enableUnsafeLibraries = opts.unsafeLibraries and 1 or 0
+    duelOptions.cardReader = cardReader
+    duelOptions.scriptReader = scriptReader
+    duelOptions.logHandler = logHandler
+    duelOptions.cardReaderDone = cardReaderDone
+    duelOptions.enableUnsafeLibraries = opts.unsafeLibraries and 1 or 0
 
     local ptr = ffi.new("OCG_Duel[1]")
     local status = core.OCG_CreateDuel(ptr, options)
@@ -247,9 +247,9 @@ function Duel:addCard(card)
     info[0].duelist = card.duelist or 0
     info[0].code = card.code
     info[0].con = card.controller or team
-    info[0].loc = card.location or constant.LOCATION.DECK
+    info[0].loc = card.location or Constants.LOCATION.DECK
     info[0].seq = card.sequence or 0
-    info[0].pos = card.position or constant.POSITION.FACEDOWN_DEFENSE
+    info[0].pos = card.position or Constants.POSITION.FACEDOWN_DEFENSE
     core.OCG_DuelNewCard(self.handle, info)
 end
 
@@ -258,10 +258,10 @@ end
 -- shuffleDeck afterwards) to randomize the main deck with the duel's seeded RNG.
 function Duel:addDeck(player, main, extra, shuffle)
     for _, code in ipairs(main or {}) do
-        self:addCard({ code = code, team = player, location = constant.LOCATION.DECK })
+        self:addCard({ code = code, team = player, location = Constants.LOCATION.DECK })
     end
     for _, code in ipairs(extra or {}) do
-        self:addCard({ code = code, team = player, location = constant.LOCATION.EXTRA })
+        self:addCard({ code = code, team = player, location = Constants.LOCATION.EXTRA })
     end
     if shuffle then self:shuffleDeck(player) end
 end
@@ -287,7 +287,7 @@ function Duel:start()
     self.started = true
 end
 
--- Runs one processing step. Returns a constant.DUEL_STATUS value.
+-- Runs one processing step. Returns a Constants.DUEL_STATUS value.
 function Duel:process()
     return core.OCG_DuelProcess(self.handle)
 end
@@ -325,7 +325,7 @@ function Duel:run()
         for _, message in ipairs(self:getMessages()) do
             all[#all + 1] = message
         end
-        if status ~= constant.DUEL_STATUS.CONTINUE then
+        if status ~= Constants.DUEL_STATUS.CONTINUE then
             return status, all
         end
     end
@@ -348,20 +348,20 @@ function Duel:setResponse(response)
     core.OCG_DuelSetResponse(self.handle, buffer, length)
 end
 
--- Number of cards in a location. team: player 0|1; location: location constant.
+-- Number of cards in a location. team: player 0|1; location: location constant (Constants.LOCATION).
 function Duel:queryCount(team, location)
     return core.OCG_DuelQueryCount(self.handle, team, location)
 end
 
 -- Builds the core's query request struct. info: { flags, controller, location, sequence }.
 local function queryInfo(info)
-    local q = ffi.new("OCG_QueryInfo[1]")
-    q[0].flags = info.flags
-    q[0].con = info.controller or 0
-    q[0].loc = info.location or 0
-    q[0].seq = info.sequence or 0
-    q[0].overlay_seq = info.overlaySequence or 0
-    return q
+    local queryStruct = ffi.new("OCG_QueryInfo[1]")
+    queryStruct[0].flags = info.flags
+    queryStruct[0].con = info.controller or 0
+    queryStruct[0].loc = info.location or 0
+    queryStruct[0].seq = info.sequence or 0
+    queryStruct[0].overlay_seq = info.overlaySequence or 0
+    return queryStruct
 end
 
 -- Copies a core buffer into a Lua string. buffer: pointer returned by the core (or nil); length: one-element array with its size.

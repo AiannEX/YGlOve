@@ -54,16 +54,16 @@ end
 
 -- Moves the widget (relative to its parent). x, y: pixels.
 function Widget:setPosition(x, y)
-    local e = self.element
-    if not e then return end
-    e.x, e.y = x, y
-    if e.layoutChildren then e:layoutChildren() end
+    local element = self.element
+    if not element then return end
+    element.x, element.y = x, y
+    if element.layoutChildren then element:layoutChildren() end
 end
 
 -- The widget's rectangle on the stage: x, y, width, height.
 function Widget:getRect()
-    local e = self.element
-    return e.x, e.y, e.width, e.height
+    local element = self.element
+    return element.x, element.y, element.width, element.height
 end
 
 return Widget

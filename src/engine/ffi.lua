@@ -151,7 +151,7 @@ local paths = {
 local core = ffi.load(paths.native .. "/ocgcore.dll")
 local sqlite = ffi.load(paths.native .. "/sqlite3.dll")
 
--- Low-level layer: game code should use src.engine.core instead of touching these directly.
+-- Low-level layer: game code should use src/yglove.lua (or the engine modules) instead of touching these directly.
 return {
     ffi = ffi,
     core = core,

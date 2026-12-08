@@ -1,6 +1,6 @@
 -- BoardView: the duel field. It owns no children; FlexLove calls its customDraw, which asks the Board
 -- (src/ui/board.lua: zones, piles, animated card sprites) to paint, and clicks on it become `onPress`.
---   local v = BoardView.new({ parent = stage, board = board,
+--   local view = BoardView.new({ parent = stage, board = board,
 --       getContext = function() return snapshot, viewer, ctx end,
 --       onPress = function(hit, x, y, button) end })
 local UI = require("src.ui.ui")

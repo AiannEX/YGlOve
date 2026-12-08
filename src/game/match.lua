@@ -7,14 +7,14 @@
 local Duel = require("src.engine.duel")
 local db = require("src.engine.db")
 local Field = require("src.engine.field")
-local P = require("src.engine.protocol")
-local C = require("src.engine.constants")
+local Protocol = require("src.engine.protocol")
+local Constants = require("src.engine.constants")
 local text = require("src.engine.text")
 
 local Match = {}
 Match.__index = Match
 
-local L = C.LOCATION
+local LOCATION = Constants.LOCATION
 
 -- Display name of a player. player: 0|1.
 local function playerName(player) return "Player " .. (player + 1) end
@@ -75,68 +75,68 @@ end
 -- Part of the Session interface (see src/game/session.lua); a local match has nothing to poll.
 function Match:update() end
 
--- Turns one core message into log lines and state changes (turn, phase, life points ...). self: the match; e: decoded message with .name.
-local function describe(self, e)
-    local name = e.name
+-- Turns one core message into log lines and state changes (turn, phase, life points ...). self: the match; event: decoded message with .name.
+local function describe(self, event)
+    local name = event.name
     if name == "MSG_NEW_TURN" then
         self.turn = self.turn + 1
-        self.turnPlayer = e.player
-        return ("-- Turn %d: %s --"):format(self.turn, playerName(e.player))
+        self.turnPlayer = event.player
+        return ("-- Turn %d: %s --"):format(self.turn, playerName(event.player))
     elseif name == "MSG_NEW_PHASE" then
-        self.phase = e.phase
-        return text.phaseNames[e.phase]
+        self.phase = event.phase
+        return text.phaseNames[event.phase]
     elseif name == "MSG_DRAW" then
-        return ("%s draws %d card%s"):format(playerName(e.player), #e.cards, #e.cards == 1 and "" or "s")
+        return ("%s draws %d card%s"):format(playerName(event.player), #event.cards, #event.cards == 1 and "" or "s")
     elseif name == "MSG_DAMAGE" then
-        return ("%s takes %d damage"):format(playerName(e.player), e.amount)
+        return ("%s takes %d damage"):format(playerName(event.player), event.amount)
     elseif name == "MSG_RECOVER" then
-        return ("%s gains %d LP"):format(playerName(e.player), e.amount)
+        return ("%s gains %d LP"):format(playerName(event.player), event.amount)
     elseif name == "MSG_PAY_LPCOST" then
-        return ("%s pays %d LP"):format(playerName(e.player), e.amount)
+        return ("%s pays %d LP"):format(playerName(event.player), event.amount)
     elseif name == "MSG_SUMMONING" then
-        return ("%s Normal Summons %s"):format(playerName(e.loc.controller), cardName(e.code))
+        return ("%s Normal Summons %s"):format(playerName(event.loc.controller), cardName(event.code))
     elseif name == "MSG_SPSUMMONING" then
-        return ("%s Special Summons %s"):format(playerName(e.loc.controller), cardName(e.code))
+        return ("%s Special Summons %s"):format(playerName(event.loc.controller), cardName(event.code))
     elseif name == "MSG_FLIPSUMMONING" then
-        return ("%s Flip Summons %s"):format(playerName(e.loc.controller), cardName(e.code))
+        return ("%s Flip Summons %s"):format(playerName(event.loc.controller), cardName(event.code))
     elseif name == "MSG_SET" then
-        return ("%s Sets a card"):format(playerName(e.loc.controller))
+        return ("%s Sets a card"):format(playerName(event.loc.controller))
     elseif name == "MSG_CHAINING" then
-        return ("Chain %d: %s activates %s"):format(e.chainCount, playerName(e.triggerController), cardName(e.code))
+        return ("Chain %d: %s activates %s"):format(event.chainCount, playerName(event.triggerController), cardName(event.code))
     elseif name == "MSG_CHAIN_NEGATED" then
-        return ("Chain %d negated"):format(e.chain)
+        return ("Chain %d negated"):format(event.chain)
     elseif name == "MSG_CHAIN_DISABLED" then
-        return ("Chain %d's effect negated"):format(e.chain)
+        return ("Chain %d's effect negated"):format(event.chain)
     elseif name == "MSG_ATTACK" then
-        local target = e.target.location == 0 and "directly" or "a monster"
-        return ("%s attacks %s"):format(playerName(e.attacker.controller), target)
+        local target = event.target.location == 0 and "directly" or "a monster"
+        return ("%s attacks %s"):format(playerName(event.attacker.controller), target)
     elseif name == "MSG_BATTLE" then
         return "Damage calculation"
     elseif name == "MSG_MOVE" then
-        local from, to = e.from.location, e.to.location
-        if from ~= to and (to == L.GRAVE or to == L.REMOVED or from == L.GRAVE or from == L.REMOVED
-            or to == L.EXTRA or to == L.HAND and from ~= L.DECK) then
-            return ("%s: %s -> %s"):format(cardName(e.code), zoneName(from), zoneName(to))
+        local from, to = event.from.location, event.to.location
+        if from ~= to and (to == LOCATION.GRAVE or to == LOCATION.REMOVED or from == LOCATION.GRAVE or from == LOCATION.REMOVED
+            or to == LOCATION.EXTRA or to == LOCATION.HAND and from ~= LOCATION.DECK) then
+            return ("%s: %s -> %s"):format(cardName(event.code), zoneName(from), zoneName(to))
         end
     elseif name == "MSG_POS_CHANGE" then
-        return ("%s changes position"):format(cardName(e.code))
+        return ("%s changes position"):format(cardName(event.code))
     elseif name == "MSG_CONFIRM_CARDS" then
         local names = {}
-        for i, c in ipairs(e.cards) do names[i] = cardName(c.code) end
-        self.revealed = { player = e.player, cards = e.cards }
-        return ("%s reveals: %s"):format(playerName(1 - e.player), table.concat(names, ", "))
+        for i, card in ipairs(event.cards) do names[i] = cardName(card.code) end
+        self.revealed = { player = event.player, cards = event.cards }
+        return ("%s reveals: %s"):format(playerName(1 - event.player), table.concat(names, ", "))
     elseif name == "MSG_TOSS_COIN" then
         local out = {}
-        for i, r in ipairs(e.results) do out[i] = r == 1 and "heads" or "tails" end
+        for i, result in ipairs(event.results) do out[i] = result == 1 and "heads" or "tails" end
         return "Coin toss: " .. table.concat(out, ", ")
     elseif name == "MSG_TOSS_DICE" then
-        return "Dice: " .. table.concat(e.results, ", ")
+        return "Dice: " .. table.concat(event.results, ", ")
     elseif name == "MSG_WIN" then
-        self.winner = e.player
-        if e.player == 2 then return "The duel is a draw" end
-        return ("%s wins the duel"):format(playerName(e.player))
-    elseif name == "MSG_HINT" and e.hintType == P.HINT.SELECTMSG then
-        self.hint = e
+        self.winner = event.player
+        if event.player == 2 then return "The duel is a draw" end
+        return ("%s wins the duel"):format(playerName(event.player))
+    elseif name == "MSG_HINT" and event.hintType == Protocol.HINT.SELECTMSG then
+        self.hint = event
     elseif name == "MSG_RETRY" then
         self.retried = true
     end
@@ -147,15 +147,15 @@ end
 local function ingest(self, messages)
     local pending
     for _, message in ipairs(messages) do
-        if P.isRequest(message.type) then
-            local ok, request = pcall(P.decodeRequest, message)
+        if Protocol.isRequest(message.type) then
+            local ok, request = pcall(Protocol.decodeRequest, message)
             if ok then
                 pending = request
             else
-                self:addLog("[engine] could not decode " .. (P.NAMES[message.type] or message.type))
+                self:addLog("[engine] could not decode " .. (Protocol.NAMES[message.type] or message.type))
             end
         else
-            local event = P.decodeEvent(message)
+            local event = Protocol.decodeEvent(message)
             local line = describe(self, event)
             if line then self:addLog(line) end
         end
@@ -176,7 +176,7 @@ function Match:advance()
         self.hint = nil
         self.request = pending
     end
-    if status == C.DUEL_STATUS.END or self.winner ~= nil then
+    if status == Constants.DUEL_STATUS.END or self.winner ~= nil then
         self.finished = true
         self.request = nil
         return
@@ -186,7 +186,7 @@ function Match:advance()
     local req = self.request
     if req and req.kind == "chain" and #req.chains == 0 and not req.forced then
         self.request = nil
-        self.duel:setResponse(P.integer(-1))
+        self.duel:setResponse(Protocol.integer(-1))
         return self:advance()
     end
 end

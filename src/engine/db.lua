@@ -3,12 +3,12 @@
 --   db.open("path/to/x.cdb")    -- or open a single file
 --   local card = db.getCard(89631139)     -- a Card (src/engine/card.lua)
 -- When several databases are open, the first one that knows a card wins.
-local engine = require("src.engine.ffi")
+local native = require("src.engine.ffi")
 local sqlite = require("src.engine.sqlite")
 local files = require("src.engine.files")
 local Card = require("src.engine.card")
 
-local paths = engine.paths
+local paths = native.paths
 
 local db = {}
 
@@ -60,8 +60,8 @@ local function buildCard(row)
     end
 
     for i = 1, 4 do
-        local sc = row["sc" .. i]
-        if sc and sc ~= 0 then card.setcodes[#card.setcodes + 1] = sc end
+        local setcode = row["sc" .. i]
+        if setcode and setcode ~= 0 then card.setcodes[#card.setcodes + 1] = setcode end
     end
     for i = 1, 16 do
         card.strings[i] = row["str" .. i] or ""
@@ -99,6 +99,11 @@ function db.isOpen()
     return #databases > 0
 end
 
+-- Number of open card database files.
+function db.count()
+    return #databases
+end
+
 -- Returns a Card or nil. Fields: code, alias, type, level, lscale, rscale, attribute, race,
 -- attack, defense, link_marker, setcodes (array), name, desc, strings (array of 16), ot, category.
 function db.getCard(code)
@@ -106,8 +111,8 @@ function db.getCard(code)
     local card = cache[code]
     if card ~= nil then return card or nil end
 
-    for _, d in ipairs(databases) do
-        local row = d:queryOne(CARD_SQL .. " WHERE d.id = ?", { code })
+    for _, database in ipairs(databases) do
+        local row = database:queryOne(CARD_SQL .. " WHERE d.id = ?", { code })
         if row then
             card = buildCard(row)
             cache[code] = card
@@ -130,16 +135,16 @@ end
 function db.searchByName(text, limit, includeText)
     local results, seen = {}, {}
     limit = limit or 50
-    for _, d in ipairs(databases) do
+    for _, database in ipairs(databases) do
         local pattern = "%" .. text .. "%"
         local rows
         if includeText then
-            rows = d:query(
+            rows = database:query(
                 CARD_SQL .. ' WHERE t.name LIKE ? OR t."desc" LIKE ? ORDER BY t.name LIMIT ?',
                 { pattern, pattern, limit - #results }
             )
         else
-            rows = d:query(
+            rows = database:query(
                 CARD_SQL .. " WHERE t.name LIKE ? ORDER BY t.name LIMIT ?",
                 { pattern, limit - #results }
             )
@@ -157,7 +162,7 @@ end
 
 -- Closes every card database and empties the card cache.
 function db.close()
-    for _, d in ipairs(databases) do d:close() end
+    for _, database in ipairs(databases) do database:close() end
     databases, cache = {}, {}
 end
 

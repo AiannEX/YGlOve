@@ -3,7 +3,7 @@
 --   local row = ListRow.new({ parent = panel, x = 0, y = 0, w = 600, h = 44, label = "My deck", onClick = fn })
 --   row:setSelected(true)
 local UI = require("src.ui.ui")
-local K = require("src.engine.luaconstants")
+local Config = require("src.config")
 local Button = require("src.ui.widgets.button")
 
 local ListRow = setmetatable({}, { __index = Button })
@@ -11,10 +11,10 @@ ListRow.__index = ListRow
 
 -- Creates a row. opts: parent, x, y, w, h, label, size (font size), selected, onClick(row), z, id.
 function ListRow.new(opts)
-    local R = K.UI.LIST_ROW
+    local rowStyle = Config.UI.LIST_ROW
     opts.style = opts.selected and "SELECTED" or "ROW"
-    opts.size = opts.size or R.FONT
-    opts.align, opts.padX, opts.radius = "left", R.PAD, R.RADIUS
+    opts.size = opts.size or rowStyle.FONT
+    opts.align, opts.padX, opts.radius = "left", rowStyle.PAD, rowStyle.RADIUS
     local self = Button.new(opts)
     setmetatable(self, ListRow)
     self.selected = opts.selected and true or false

@@ -1,5 +1,5 @@
 -- Human-readable text: EDOPro's strings.conf (optional) plus names for common constants.
-local C = require("src.engine.constants")
+local Constants = require("src.engine.constants")
 
 local text = {}
 
@@ -26,16 +26,19 @@ function text.system(id)
     return system[id]
 end
 
--- Resolves an effect/prompt description id. Ids below 10000 are system strings; larger ones
--- encode (card code * 16 + string index) and point at a card's own strN text.
+-- Card string ids are packed as EDOPro's aux.Stringid builds them: (card code << 20) | string index.
+local STRING_ID_SHIFT = 2 ^ 20
+
+-- Resolves an effect/prompt description id. Ids below 2^20 are system strings (strings.conf); larger ones
+-- encode (card code << 20 | string index) and point at a card's own strN text.
 -- `lookup(code)` must return a card table with a `strings` array (db.getCard).
 function text.describe(desc, lookup)
     if not desc or desc == 0 then return nil end
-    if desc < 10000 then return text.system(desc) end
-    local code, index = math.floor(desc / 16), desc % 16
+    if desc < STRING_ID_SHIFT then return text.system(desc) end
+    local code, index = math.floor(desc / STRING_ID_SHIFT), desc % STRING_ID_SHIFT
     local card = lookup and lookup(code)
-    local s = card and card.strings and card.strings[index + 1]
-    if s and s ~= "" then return s end
+    local entry = card and card.strings and card.strings[index + 1]
+    if entry and entry ~= "" then return entry end
     return nil
 end
 
@@ -49,23 +52,23 @@ local function maskNames(value, names)
 end
 
 text.locationNames = {
-    [C.LOCATION.DECK] = "Deck", [C.LOCATION.HAND] = "Hand", [C.LOCATION.MZONE] = "Monster Zone",
-    [C.LOCATION.SZONE] = "Spell/Trap Zone", [C.LOCATION.GRAVE] = "Graveyard",
-    [C.LOCATION.REMOVED] = "Banished", [C.LOCATION.EXTRA] = "Extra Deck",
-    [C.LOCATION.OVERLAY] = "Overlay",
+    [Constants.LOCATION.DECK] = "Deck", [Constants.LOCATION.HAND] = "Hand", [Constants.LOCATION.MZONE] = "Monster Zone",
+    [Constants.LOCATION.SZONE] = "Spell/Trap Zone", [Constants.LOCATION.GRAVE] = "Graveyard",
+    [Constants.LOCATION.REMOVED] = "Banished", [Constants.LOCATION.EXTRA] = "Extra Deck",
+    [Constants.LOCATION.OVERLAY] = "Overlay",
 }
 
 text.phaseNames = {
-    [C.PHASE.DRAW] = "Draw Phase", [C.PHASE.STANDBY] = "Standby Phase", [C.PHASE.MAIN1] = "Main Phase 1",
-    [C.PHASE.BATTLE_START] = "Battle Phase", [C.PHASE.BATTLE_STEP] = "Battle Step",
-    [C.PHASE.DAMAGE] = "Damage Step", [C.PHASE.DAMAGE_CAL] = "Damage Calculation",
-    [C.PHASE.BATTLE] = "Battle Phase", [C.PHASE.MAIN2] = "Main Phase 2", [C.PHASE.END] = "End Phase",
+    [Constants.PHASE.DRAW] = "Draw Phase", [Constants.PHASE.STANDBY] = "Standby Phase", [Constants.PHASE.MAIN1] = "Main Phase 1",
+    [Constants.PHASE.BATTLE_START] = "Battle Phase", [Constants.PHASE.BATTLE_STEP] = "Battle Step",
+    [Constants.PHASE.DAMAGE] = "Damage Step", [Constants.PHASE.DAMAGE_CAL] = "Damage Calculation",
+    [Constants.PHASE.BATTLE] = "Battle Phase", [Constants.PHASE.MAIN2] = "Main Phase 2", [Constants.PHASE.END] = "End Phase",
 }
 
 text.attributeNames = {
-    { C.ATTRIBUTE.EARTH, "EARTH" }, { C.ATTRIBUTE.WATER, "WATER" }, { C.ATTRIBUTE.FIRE, "FIRE" },
-    { C.ATTRIBUTE.WIND, "WIND" }, { C.ATTRIBUTE.LIGHT, "LIGHT" }, { C.ATTRIBUTE.DARK, "DARK" },
-    { C.ATTRIBUTE.DIVINE, "DIVINE" },
+    { Constants.ATTRIBUTE.EARTH, "EARTH" }, { Constants.ATTRIBUTE.WATER, "WATER" }, { Constants.ATTRIBUTE.FIRE, "FIRE" },
+    { Constants.ATTRIBUTE.WIND, "WIND" }, { Constants.ATTRIBUTE.LIGHT, "LIGHT" }, { Constants.ATTRIBUTE.DARK, "DARK" },
+    { Constants.ATTRIBUTE.DIVINE, "DIVINE" },
 }
 
 text.raceNames = {
@@ -91,28 +94,28 @@ end
 -- Short card-kind label such as "Effect Monster", "Quick-Play Spell" or "Continuous Trap".
 function text.cardKind(cardType)
     local band = require("bit").band
-    local T = C.TYPE
-    if band(cardType, T.MONSTER) ~= 0 then
+    local TYPE = Constants.TYPE
+    if band(cardType, TYPE.MONSTER) ~= 0 then
         local parts = {}
-        if band(cardType, T.LINK) ~= 0 then parts[#parts + 1] = "Link"
-        elseif band(cardType, T.XYZ) ~= 0 then parts[#parts + 1] = "Xyz"
-        elseif band(cardType, T.SYNCHRO) ~= 0 then parts[#parts + 1] = "Synchro"
-        elseif band(cardType, T.FUSION) ~= 0 then parts[#parts + 1] = "Fusion"
-        elseif band(cardType, T.RITUAL) ~= 0 then parts[#parts + 1] = "Ritual" end
-        if band(cardType, T.PENDULUM) ~= 0 then parts[#parts + 1] = "Pendulum" end
-        if band(cardType, T.TOKEN) ~= 0 then parts[#parts + 1] = "Token"
-        elseif band(cardType, T.EFFECT) ~= 0 then parts[#parts + 1] = "Effect"
-        elseif band(cardType, T.NORMAL) ~= 0 then parts[#parts + 1] = "Normal" end
+        if band(cardType, TYPE.LINK) ~= 0 then parts[#parts + 1] = "Link"
+        elseif band(cardType, TYPE.XYZ) ~= 0 then parts[#parts + 1] = "Xyz"
+        elseif band(cardType, TYPE.SYNCHRO) ~= 0 then parts[#parts + 1] = "Synchro"
+        elseif band(cardType, TYPE.FUSION) ~= 0 then parts[#parts + 1] = "Fusion"
+        elseif band(cardType, TYPE.RITUAL) ~= 0 then parts[#parts + 1] = "Ritual" end
+        if band(cardType, TYPE.PENDULUM) ~= 0 then parts[#parts + 1] = "Pendulum" end
+        if band(cardType, TYPE.TOKEN) ~= 0 then parts[#parts + 1] = "Token"
+        elseif band(cardType, TYPE.EFFECT) ~= 0 then parts[#parts + 1] = "Effect"
+        elseif band(cardType, TYPE.NORMAL) ~= 0 then parts[#parts + 1] = "Normal" end
         parts[#parts + 1] = "Monster"
         return table.concat(parts, " ")
     end
-    local base = band(cardType, T.SPELL) ~= 0 and "Spell" or "Trap"
-    if band(cardType, T.QUICKPLAY) ~= 0 then return "Quick-Play Spell" end
-    if band(cardType, T.CONTINUOUS) ~= 0 then return "Continuous " .. base end
-    if band(cardType, T.EQUIP) ~= 0 then return "Equip Spell" end
-    if band(cardType, T.FIELD) ~= 0 then return "Field Spell" end
-    if band(cardType, T.RITUAL) ~= 0 then return "Ritual Spell" end
-    if band(cardType, T.COUNTER) ~= 0 then return "Counter Trap" end
+    local base = band(cardType, TYPE.SPELL) ~= 0 and "Spell" or "Trap"
+    if band(cardType, TYPE.QUICKPLAY) ~= 0 then return "Quick-Play Spell" end
+    if band(cardType, TYPE.CONTINUOUS) ~= 0 then return "Continuous " .. base end
+    if band(cardType, TYPE.EQUIP) ~= 0 then return "Equip Spell" end
+    if band(cardType, TYPE.FIELD) ~= 0 then return "Field Spell" end
+    if band(cardType, TYPE.RITUAL) ~= 0 then return "Ritual Spell" end
+    if band(cardType, TYPE.COUNTER) ~= 0 then return "Counter Trap" end
     return "Normal " .. base
 end
 

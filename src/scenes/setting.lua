@@ -1,6 +1,6 @@
 -- Settings screen (placeholder: no options yet). Esc or the Back button returns to the menu.
 local UI = require("src.ui.ui")
-local K = require("src.engine.luaconstants")
+local Config = require("src.config")
 local Label = require("src.ui.widgets.label")
 local Button = require("src.ui.widgets.button")
 
@@ -10,13 +10,13 @@ Scene.__index = Scene
 -- Builds the screen. switch: scene switcher from main.lua.
 function Scene.new(switch)
     local self = setmetatable({ switch = switch }, Scene)
-    local S, B = K.DECKSELECT, K.DECKSELECT.BACK
-    self.stage = UI.newStage("setting", K.COLOR.BACKGROUND)
-    Label.new({ parent = self.stage, x = 0, y = S.TITLE_Y, w = UI.W, text = "Settings", size = S.TITLE_FONT,
-        color = K.COLOR.TITLE, align = "center" })
-    Label.new({ parent = self.stage, x = 0, y = S.EMPTY_Y, w = UI.W, text = "There are no settings yet.",
-        size = S.EMPTY_FONT, color = K.COLOR.TEXT_MUTED, align = "center" })
-    Button.new({ parent = self.stage, x = B.X, y = B.Y, w = B.W, h = B.H, label = "Back", size = B.FONT,
+    local layout, backLayout = Config.DECKSELECT, Config.DECKSELECT.BACK
+    self.stage = UI.newStage("setting", Config.COLOR.BACKGROUND)
+    Label.new({ parent = self.stage, x = 0, y = layout.TITLE_Y, w = UI.W, text = "Settings", size = layout.TITLE_FONT,
+        color = Config.COLOR.TITLE, align = "center" })
+    Label.new({ parent = self.stage, x = 0, y = layout.EMPTY_Y, w = UI.W, text = "There are no settings yet.",
+        size = layout.EMPTY_FONT, color = Config.COLOR.TEXT_MUTED, align = "center" })
+    Button.new({ parent = self.stage, x = backLayout.X, y = backLayout.Y, w = backLayout.W, h = backLayout.H, label = "Back", size = backLayout.FONT,
         -- Back button: returns to the menu.
         onClick = function() switch("menu") end })
     return self

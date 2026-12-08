@@ -1,25 +1,25 @@
 -- A card on screen as an animatable object. Anything that moves, turns, fades or scales is a
 -- Sprite; the Board owns one per visible card and flux (lib/flux.lua, updated from main.lua) drives it.
 --
---   local s = Sprite.new({ code = 123, x = 400, y = 300, w = 96, h = 138 })
---   s:moveTo(800, 500, 0.35)             -- slide (x, y is the card centre)
---   s:rotateTo(-math.pi / 2, 0.2)         -- defense position
---   s:flipTo(true, 0.25)                 -- turn face-down (false = face-up)
---   s:fadeTo(0, 0.3, { onDone = fn })    -- fade out
---   s:animate({ x = 0, scale = 1.2, lift = 20 }, 0.4, { ease = "backout", delay = 0.1 })  -- flux easing names
---   s:sequence({ { x = 100, y = 100, time = 0.2 }, { alpha = 0, time = 0.3 } })
---   s:snap({ x = 10, y = 10 })           -- set instantly, cancelling running tweens
+--   local sprite = Sprite.new({ code = 123, x = 400, y = 300, w = 96, h = 138 })
+--   sprite:moveTo(800, 500, 0.35)             -- slide (x, y is the card centre)
+--   sprite:rotateTo(-math.pi / 2, 0.2)         -- defense position
+--   sprite:flipTo(true, 0.25)                 -- turn face-down (false = face-up)
+--   sprite:fadeTo(0, 0.3, { onDone = fn })    -- fade out
+--   sprite:animate({ x = 0, scale = 1.2, lift = 20 }, 0.4, { ease = "backout", delay = 0.1 })  -- flux easing names
+--   sprite:sequence({ { x = 100, y = 100, time = 0.2 }, { alpha = 0, time = 0.3 } })
+--   sprite:snap({ x = 10, y = 10 })           -- set instantly, cancelling running tweens
 --
--- Fields: x, y (centre), w, h, rot (radians), scale, alpha, lift (shadow height in pixels),
+-- Fields: x, y (centre), width, height, rot (radians), scale, alpha, lift (shadow height in pixels),
 -- flip (0..1, managed by flipTo), faceDown, code, dim, sleeve.
 local flux = require("lib.flux")
 local gfx = require("src.ui.gfx")
-local K = require("src.engine.luaconstants")
+local Config = require("src.config")
 
 local Sprite = {}
 Sprite.__index = Sprite
 
-local DEFAULT_TIME = K.ANIM.DEFAULT_TIME
+local DEFAULT_TIME = Config.ANIM.DEFAULT_TIME
 
 -- Set to false to make every animation finish instantly (tests and tools that never advance time).
 Sprite.animations = true
@@ -40,17 +40,17 @@ local function releaseFields(sprite, keys)
     end
 end
 
--- Creates a sprite (an animated card picture). fields: optional initial values (code, x, y, w, h, rot, alpha, ...).
+-- Creates a sprite (an animated card picture). fields: optional initial values (code, x, y, width, height, rot, alpha, ...).
 function Sprite.new(fields)
-    local s = setmetatable({
-        code = 0, x = 0, y = 0, w = K.BOARD.CARD_W, h = K.BOARD.CARD_H, rot = 0, scale = 1, alpha = 1, lift = 0, flip = 0,
+    local sprite = setmetatable({
+        code = 0, x = 0, y = 0, w = Config.BOARD.CARD_W, h = Config.BOARD.CARD_H, rot = 0, scale = 1, alpha = 1, lift = 0, flip = 0,
         faceDown = false, dim = false,
     }, Sprite)
-    for k, v in pairs(fields or {}) do s[k] = v end
-    return s
+    for key, value in pairs(fields or {}) do sprite[key] = value end
+    return sprite
 end
 
--- Tweens any numeric fields. opts: ease (a flux easing name, default K.ANIM.DEFAULT_EASE), delay, onDone.
+-- Tweens any numeric fields. opts: ease (a flux easing name, default Config.ANIM.DEFAULT_EASE), delay, onDone.
 function Sprite:animate(props, duration, opts)
     opts = opts or {}
     duration = duration or DEFAULT_TIME
@@ -64,7 +64,7 @@ function Sprite:animate(props, duration, opts)
     end
 
     releaseFields(self, props)
-    local tween = flux.to(self, duration, props):ease(opts.ease or K.ANIM.DEFAULT_EASE):delay(delay)
+    local tween = flux.to(self, duration, props):ease(opts.ease or Config.ANIM.DEFAULT_EASE):delay(delay)
     -- Tween completion: calls opts.onDone with the sprite.
     if opts.onDone then tween:oncomplete(function() opts.onDone(self) end) end
     return tween
@@ -81,8 +81,8 @@ function Sprite:sequence(steps, opts)
             return
         end
         local props = {}
-        for k, v in pairs(step) do
-            if k ~= "time" and k ~= "ease" and k ~= "delay" and k ~= "call" then props[k] = v end
+        for key, value in pairs(step) do
+            if key ~= "time" and key ~= "ease" and key ~= "delay" and key ~= "call" then props[key] = value end
         end
         self:animate(props, step.time, {
             ease = step.ease, delay = step.delay,
@@ -116,9 +116,9 @@ function Sprite:scaleTo(value, duration, opts)
     return self:animate({ scale = value }, duration, opts)
 end
 
--- Changes the drawn size. w, h: target size in pixels; duration: seconds; opts: see Sprite:animate.
-function Sprite:resizeTo(w, h, duration, opts)
-    return self:animate({ w = w, h = h }, duration, opts)
+-- Changes the drawn size. width, height: target size in pixels; duration: seconds; opts: see Sprite:animate.
+function Sprite:resizeTo(width, height, duration, opts)
+    return self:animate({ w = width, h = height }, duration, opts)
 end
 
 -- Turns the card to face-down (true) or face-up (false), showing the turn-over animation.
@@ -131,14 +131,14 @@ function Sprite:flipTo(faceDown, duration, opts)
     self.faceDown = faceDown
     self.flip = 1
     opts = opts or {}
-    opts.ease = opts.ease or K.ANIM.FLIP_EASE
-    return self:animate({ flip = 0 }, duration or K.BOARD.FLIP_TIME, opts)
+    opts.ease = opts.ease or Config.ANIM.FLIP_EASE
+    return self:animate({ flip = 0 }, duration or Config.BOARD.FLIP_TIME, opts)
 end
 
 -- Sets fields immediately and cancels any tween on them.
 function Sprite:snap(props)
     releaseFields(self, props)
-    for k, v in pairs(props) do self[k] = v end
+    for key, value in pairs(props) do self[key] = value end
 end
 
 -- Stops every running animation where it is.
@@ -163,9 +163,9 @@ function Sprite:isAnimating() return flux.tweens[self] ~= nil end
 
 -- Axis-aligned bounds of the card as currently drawn (before scaling).
 function Sprite:bounds()
-    local quarter = math.abs(math.sin(self.rot)) > K.BOARD.QUARTER_TURN_SIN
-    local w, h = quarter and self.h or self.w, quarter and self.w or self.h
-    return { x = self.x - w / 2, y = self.y - h / 2, w = w, h = h }
+    local quarter = math.abs(math.sin(self.rot)) > Config.BOARD.QUARTER_TURN_SIN
+    local width, height = quarter and self.h or self.w, quarter and self.w or self.h
+    return { x = self.x - width / 2, y = self.y - height / 2, w = width, h = height }
 end
 
 -- Paints the card at its current position, size, rotation and alpha.

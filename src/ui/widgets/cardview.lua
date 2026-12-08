@@ -1,6 +1,6 @@
 -- CardView: shows one card (face or back) at a fixed size. Used for the card preview / info panels.
---   local v = CardView.new({ parent = panel, x = 20, y = 20, w = 300, h = 438 })
---   v:setCard(code)          -- 0 / nil draws the card back (or nothing when `blank` is set)
+--   local preview = CardView.new({ parent = panel, x = 20, y = 20, w = 300, h = 438 })
+--   preview:setCard(code)          -- 0 / nil draws the card back (or nothing when `blank` is set)
 local Widget = require("src.ui.widgets.widget")
 local gfx = require("src.ui.gfx")
 
@@ -26,12 +26,12 @@ function CardView:setCard(code) self.code = code end
 
 -- Paints the card (called by FlexLove while drawing the element).
 function CardView:draw()
-    local e = self.element
-    if not e then return end
+    local element = self.element
+    if not element then return end
     if self.code and self.code ~= 0 then
-        gfx.drawFace(self.code, e.x, e.y, e.width, e.height)
+        gfx.drawFace(self.code, element.x, element.y, element.width, element.height)
     elseif not self.blank then
-        gfx.drawBack(e.x, e.y, e.width, e.height, self.sleeve)
+        gfx.drawBack(element.x, element.y, element.width, element.height, self.sleeve)
     end
 end
 

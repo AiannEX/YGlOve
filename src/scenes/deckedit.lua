@@ -1,7 +1,7 @@
 -- Deck selection and editor scene.
 -- Selecting a deck replaces the list with the editor; Escape returns to deck selection.
 --
--- Editor layout (see K.DECKEDIT in src/engine/luaconstants.lua; modelled on deckedit.png):
+-- Editor layout (see Config.DECKEDIT in src/config.lua; modelled on deckedit.png):
 --   left     big preview of the card under the mouse (or the selected one) with its name and text
 --   centre   "Database": scrolling grid of search results, search box, Remove / Add buttons, Save + deck name
 --   right    Main, Extra and Side Deck shown at the same time as grids of small cards
@@ -16,7 +16,7 @@
 --   anywhere else, or Esc          cancels; the card flies back
 -- Decks hold Card objects (src/engine/card.lua); only the .ydk file stores plain codes.
 
-local K = require("src.engine.luaconstants")
+local Config = require("src.config")
 local Card = require("src.engine.card")
 local db = require("src.engine.db")
 local flux = require("lib.flux")
@@ -32,8 +32,8 @@ local Checkbox = require("src.ui.widgets.checkbox")
 local CardGrid = require("src.ui.widgets.cardgrid")
 local CardView = require("src.ui.widgets.cardview")
 
-local E = K.DECKEDIT
-local COLOR = K.COLOR.DECKEDIT
+local EDITOR = Config.DECKEDIT
+local COLOR = Config.COLOR.DECKEDIT
 
 local Scene = {}
 Scene.__index = Scene
@@ -64,7 +64,7 @@ local function loadDecks()
         if deck then
             -- the file stores codes; the editor works with Cards (unknown codes become placeholder Cards)
             local missing = 0
-            for _, section in ipairs(E.SECTIONS) do
+            for _, section in ipairs(EDITOR.SECTIONS) do
                 local cards = {}
                 for i, code in ipairs(deck[section.id] or {}) do
                     cards[i] = Card.fromCode(code)
@@ -94,7 +94,7 @@ end
 -- The plain { main, extra, side } code lists that ydk.save writes. deck: a deck of Cards.
 local function deckCodes(deck)
     local out = {}
-    for _, section in ipairs(E.SECTIONS) do
+    for _, section in ipairs(EDITOR.SECTIONS) do
         local codes = {}
         for i, card in ipairs(deck[section.id]) do codes[i] = card.code end
         out[section.id] = codes
@@ -109,15 +109,15 @@ end
 
 -- Settings of a deck section. id: "main" | "extra" | "side".
 local function sectionConfig(id)
-    for _, section in ipairs(E.SECTIONS) do
+    for _, section in ipairs(EDITOR.SECTIONS) do
         if section.id == id then return section end
     end
 end
 
 -- True when a stage point is over the database panel. x, y: stage pixels.
 local function overDatabase(x, y)
-    local D = E.DB
-    return x >= D.PANEL_X and x <= D.PANEL_X + D.PANEL_W and y >= D.PANEL_Y and y <= D.PANEL_Y + D.PANEL_H
+    local dbLayout = EDITOR.DB
+    return x >= dbLayout.PANEL_X and x <= dbLayout.PANEL_X + dbLayout.PANEL_W and y >= dbLayout.PANEL_Y and y <= dbLayout.PANEL_Y + dbLayout.PANEL_H
 end
 
 -- First font size of `sizes` (largest first) in which `str` fits on one line of `width` pixels.
@@ -128,11 +128,11 @@ local function fitSize(str, width, sizes)
     return sizes[#sizes]
 end
 
--- Outline of a rectangle drawn inside it. color: palette entry; x, y, w, h: pixels; radius: corner; width: line.
-local function borderRect(color, x, y, w, h, radius, width)
-    love.graphics.setLineWidth(width)
+-- Outline of a rectangle drawn inside it. color: palette entry; x, y, width, height: pixels; radius: corner; width: line.
+local function borderRect(color, x, y, width, height, radius, lineWidth)
+    love.graphics.setLineWidth(lineWidth)
     gfx.color(color)
-    love.graphics.rectangle("line", x + width / 2, y + width / 2, w - width, h - width, radius, radius)
+    love.graphics.rectangle("line", x + lineWidth / 2, y + lineWidth / 2, width - lineWidth, height - lineWidth, radius, radius)
     love.graphics.setLineWidth(1)
 end
 
@@ -156,7 +156,7 @@ function Scene.new(switch, mode)
         includeText = false,       -- "include text search": also match the effect text
         hideNoImage = true,       -- "hide cards with no image"
         searchResults = {},
-        deckName = E.NEW_DECK_NAME,
+        deckName = EDITOR.NEW_DECK_NAME,
         status = "",
         statusTime = 0,
         press = nil,               -- a card the left button went down on: it becomes a drag once the mouse moves
@@ -195,17 +195,17 @@ end
 function Scene:refreshSearch()
     if self.hideNoImage then
         -- pictures are not in the database, so look through more matches and keep the ones that have art
-        local found = db.searchByName(self.searchText or "", E.FILTER_SCAN_LIMIT, self.includeText)
+        local found = db.searchByName(self.searchText or "", EDITOR.FILTER_SCAN_LIMIT, self.includeText)
         local results = {}
         for _, card in ipairs(found) do
             if gfx.hasImage(card.code) then
                 results[#results + 1] = card
-                if #results >= E.SEARCH_LIMIT then break end
+                if #results >= EDITOR.SEARCH_LIMIT then break end
             end
         end
         self.searchResults = results
     else
-        self.searchResults = db.searchByName(self.searchText or "", E.SEARCH_LIMIT, self.includeText)
+        self.searchResults = db.searchByName(self.searchText or "", EDITOR.SEARCH_LIMIT, self.includeText)
     end
     if self.dbGrid then
         self.dbGrid:setItems(self.searchResults)
@@ -217,7 +217,7 @@ end
 -- Pushes the deck's cards and counts into the section grids (call after any change to the deck).
 function Scene:refreshGrids()
     if not self.selectedDeck then return end
-    for _, cfg in ipairs(E.SECTIONS) do
+    for _, cfg in ipairs(EDITOR.SECTIONS) do
         local cards = self.selectedDeck[cfg.id]
         local grid = self.grids[cfg.id]
         if grid then
@@ -243,8 +243,8 @@ end
 
 -- Opens the editor with an empty deck.
 function Scene:createDeck()
-    self.selectedDeck = { main = {}, extra = {}, side = {}, path = nil, name = E.NEW_DECK_NAME, missing = 0 }
-    self.deckName = E.NEW_DECK_NAME
+    self.selectedDeck = { main = {}, extra = {}, side = {}, path = nil, name = EDITOR.NEW_DECK_NAME, missing = 0 }
+    self.deckName = EDITOR.NEW_DECK_NAME
     self.searchText = ""
     self:showEditor()
     self:setStatus("New deck")
@@ -306,18 +306,18 @@ end
 
 -- The Card selected in a deck, or nil.
 function Scene:selectedDeckCardObject()
-    local s = self.selectedDeckCard
-    return s and self.selectedDeck and self.selectedDeck[s.section][s.index] or nil
+    local selected = self.selectedDeckCard
+    return selected and self.selectedDeck and self.selectedDeck[selected.section][selected.index] or nil
 end
 
 -- Takes the selected deck card out of its deck.
 function Scene:removeSelectedCard()
-    local s = self.selectedDeckCard
-    if not s or not self.selectedDeck then return end
-    local section = self.selectedDeck[s.section]
-    if not section[s.index] then return end
+    local selected = self.selectedDeckCard
+    if not selected or not self.selectedDeck then return end
+    local section = self.selectedDeck[selected.section]
+    if not section[selected.index] then return end
 
-    local removed = table.remove(section, s.index)
+    local removed = table.remove(section, selected.index)
     self.selectedDeckCard = nil
     self:refreshGrids()
     self:setStatus("Removed " .. removed:displayName())
@@ -374,39 +374,39 @@ end
 function Scene:showSelection()
     self:destroyStages()
     self.view = "select"
-    local S = E.SELECT
-    local stage = UI.newStage("deckedit_select", K.COLOR.BACKGROUND)
+    local selectLayout = EDITOR.SELECT
+    local stage = UI.newStage("deckedit_select", Config.COLOR.BACKGROUND)
     self.selectStage = stage
-    Label.new({ parent = stage, x = 0, y = S.TITLE_Y, w = UI.W, text = "Deck Editor", size = S.TITLE_FONT,
-        color = K.COLOR.TITLE, align = "center" })
-    Label.new({ parent = stage, x = 0, y = S.SUBTITLE_Y, w = UI.W, text = "Select a deck to edit or create a new one",
-        size = S.SUBTITLE_FONT, color = K.COLOR.SUBTITLE, align = "center" })
-    Panel.standard({ parent = stage, x = S.PANEL.X, y = S.PANEL.Y, w = S.PANEL.W, h = S.PANEL.H, alpha = S.PANEL.ALPHA })
+    Label.new({ parent = stage, x = 0, y = selectLayout.TITLE_Y, w = UI.W, text = "Deck Editor", size = selectLayout.TITLE_FONT,
+        color = Config.COLOR.TITLE, align = "center" })
+    Label.new({ parent = stage, x = 0, y = selectLayout.SUBTITLE_Y, w = UI.W, text = "Select a deck to edit or create a new one",
+        size = selectLayout.SUBTITLE_FONT, color = Config.COLOR.SUBTITLE, align = "center" })
+    Panel.standard({ parent = stage, x = selectLayout.PANEL.X, y = selectLayout.PANEL.Y, w = selectLayout.PANEL.W, h = selectLayout.PANEL.H, alpha = selectLayout.PANEL.ALPHA })
 
     if #self.decks == 0 then
-        Label.new({ parent = stage, x = S.EMPTY_X, y = S.EMPTY_Y, w = S.EMPTY_W, size = S.EMPTY_FONT,
-            color = K.COLOR.WARNING, align = "center", text = "No decks found. Create a new deck to get started." })
+        Label.new({ parent = stage, x = selectLayout.EMPTY_X, y = selectLayout.EMPTY_Y, w = selectLayout.EMPTY_W, size = selectLayout.EMPTY_FONT,
+            color = Config.COLOR.WARNING, align = "center", text = "No decks found. Create a new deck to get started." })
     end
     for i, deck in ipairs(self.decks) do
-        local y = S.ROW_Y + (i - 1) * S.ROW_PITCH
-        if y + S.ROW_H > S.ROW_BOTTOM then break end
-        local row = ListRow.new({ parent = stage, x = S.ROW_X, y = y, w = S.ROW_W, h = S.ROW_H, label = deck.name,
+        local y = selectLayout.ROW_Y + (i - 1) * selectLayout.ROW_PITCH
+        if y + selectLayout.ROW_H > selectLayout.ROW_BOTTOM then break end
+        local row = ListRow.new({ parent = stage, x = selectLayout.ROW_X, y = y, w = selectLayout.ROW_W, h = selectLayout.ROW_H, label = deck.name,
             -- Deck row click: opens deck number i in the editor. i: index of the deck in the list.
-            size = S.NAME_FONT, onClick = function() self:openDeck(i) end })
-        Label.new({ parent = row, x = S.COUNTS_X, y = S.INFO_Y, w = S.COUNTS_W, size = S.INFO_FONT, color = K.COLOR.TEXT_DIM,
+            size = selectLayout.NAME_FONT, onClick = function() self:openDeck(i) end })
+        Label.new({ parent = row, x = selectLayout.COUNTS_X, y = selectLayout.INFO_Y, w = selectLayout.COUNTS_W, size = selectLayout.INFO_FONT, color = Config.COLOR.TEXT_DIM,
             align = "right", text = ("%d Main  /  %d Extra  /  %d Side"):format(#deck.main, #deck.extra, #deck.side) })
         if deck.missing > 0 then
-            Label.new({ parent = row, x = S.MISSING_X, y = S.INFO_Y, w = S.MISSING_W, size = S.INFO_FONT,
-                color = K.COLOR.WARNING, align = "right", text = deck.missing .. " missing from database" })
+            Label.new({ parent = row, x = selectLayout.MISSING_X, y = selectLayout.INFO_Y, w = selectLayout.MISSING_W, size = selectLayout.INFO_FONT,
+                color = Config.COLOR.WARNING, align = "right", text = deck.missing .. " missing from database" })
         end
     end
 
-    Button.new({ parent = stage, x = S.CREATE.X, y = S.CREATE.Y, w = S.CREATE.W, h = S.CREATE.H, label = "Create New Deck",
+    Button.new({ parent = stage, x = selectLayout.CREATE.X, y = selectLayout.CREATE.Y, w = selectLayout.CREATE.W, h = selectLayout.CREATE.H, label = "Create New Deck",
         -- Create button click: makes a new empty deck and opens it.
-        size = S.CREATE.FONT, onClick = function() self:createDeck() end })
-    Button.new({ parent = stage, x = S.BACK.X, y = S.BACK.Y, w = S.BACK.W, h = S.BACK.H, label = "Back",
+        size = selectLayout.CREATE.FONT, onClick = function() self:createDeck() end })
+    Button.new({ parent = stage, x = selectLayout.BACK.X, y = selectLayout.BACK.Y, w = selectLayout.BACK.W, h = selectLayout.BACK.H, label = "Back",
         -- Back button click: returns to the main menu.
-        size = S.BACK.FONT, onClick = function() self.switch("menu") end })
+        size = selectLayout.BACK.FONT, onClick = function() self.switch("menu") end })
 end
 
 ----------------------------------------------------------------------------------------------
@@ -426,7 +426,7 @@ function Scene:showEditor()
     self:buildSearch(stage)
     self:buildButtons(stage)
     self:buildInfo(stage)
-    for _, cfg in ipairs(E.SECTIONS) do self:buildSection(stage, cfg) end
+    for _, cfg in ipairs(EDITOR.SECTIONS) do self:buildSection(stage, cfg) end
     self:refreshSearch()
     self:refreshGrids()
     self:setPreview(nil, true)
@@ -434,52 +434,52 @@ end
 
 -- Builds the card preview panel on the left. stage: the editor's root element.
 function Scene:buildPreview(stage)
-    local P = E.PREVIEW
-    local innerW = P.W - P.PAD * 2
-    Panel.new({ parent = stage, x = P.X, y = P.Y, w = P.W, h = P.H, fill = COLOR.PANEL, radius = P.RADIUS })
-    self.previewHint = Label.new({ parent = stage, x = P.X + P.PAD, y = P.HINT_Y, w = innerW, h = 60, size = P.HINT_FONT,
+    local previewLayout = EDITOR.PREVIEW
+    local innerW = previewLayout.W - previewLayout.PAD * 2
+    Panel.new({ parent = stage, x = previewLayout.X, y = previewLayout.Y, w = previewLayout.W, h = previewLayout.H, fill = COLOR.PANEL, radius = previewLayout.RADIUS })
+    self.previewHint = Label.new({ parent = stage, x = previewLayout.X + previewLayout.PAD, y = previewLayout.HINT_Y, w = innerW, h = 60, size = previewLayout.HINT_FONT,
         color = COLOR.MUTED_TEXT, align = "center", wrap = true, text = "Select a card from the database or a deck." })
-    self.previewName = Label.new({ parent = stage, x = P.X + P.PAD, y = P.NAME_Y, w = innerW, h = P.NAME_H,
-        size = P.NAME_FONTS[1], color = COLOR.TEXT, align = "center", valign = "middle" })
-    self.previewImage = CardView.new({ parent = stage, x = P.IMAGE_X, y = P.IMAGE_Y, w = P.IMAGE_W, h = P.IMAGE_H, blank = true })
-    self.previewDesc = Label.new({ parent = stage, x = P.X + P.PAD, y = P.DESC_Y, w = innerW,
-        h = UI.H - P.DESC_Y - P.DESC_BOTTOM_MARGIN, size = P.DESC_FONTS[1], color = COLOR.TEXT, wrap = true })
+    self.previewName = Label.new({ parent = stage, x = previewLayout.X + previewLayout.PAD, y = previewLayout.NAME_Y, w = innerW, h = previewLayout.NAME_H,
+        size = previewLayout.NAME_FONTS[1], color = COLOR.TEXT, align = "center", valign = "middle" })
+    self.previewImage = CardView.new({ parent = stage, x = previewLayout.IMAGE_X, y = previewLayout.IMAGE_Y, w = previewLayout.IMAGE_W, h = previewLayout.IMAGE_H, blank = true })
+    self.previewDesc = Label.new({ parent = stage, x = previewLayout.X + previewLayout.PAD, y = previewLayout.DESC_Y, w = innerW,
+        h = UI.H - previewLayout.DESC_Y - previewLayout.DESC_BOTTOM_MARGIN, size = previewLayout.DESC_FONTS[1], color = COLOR.TEXT, wrap = true })
 end
 
 -- Builds the database panel (search results grid, title, result count). stage: the editor's root element.
 function Scene:buildDatabase(stage)
-    local D = E.DB
-    Panel.new({ parent = stage, x = D.PANEL_X, y = D.PANEL_Y, w = D.PANEL_W, h = D.PANEL_H, fill = COLOR.PANEL, radius = D.RADIUS })
-    Panel.new({ parent = stage, x = D.PANEL_X + D.BORDER, y = D.PANEL_Y + D.BORDER, w = D.PANEL_W - D.BORDER * 2,
-        h = D.PANEL_H - D.BORDER * 2, fill = COLOR.BACKGROUND, radius = D.RADIUS - D.BORDER / 2 })
+    local dbLayout = EDITOR.DB
+    Panel.new({ parent = stage, x = dbLayout.PANEL_X, y = dbLayout.PANEL_Y, w = dbLayout.PANEL_W, h = dbLayout.PANEL_H, fill = COLOR.PANEL, radius = dbLayout.RADIUS })
+    Panel.new({ parent = stage, x = dbLayout.PANEL_X + dbLayout.BORDER, y = dbLayout.PANEL_Y + dbLayout.BORDER, w = dbLayout.PANEL_W - dbLayout.BORDER * 2,
+        h = dbLayout.PANEL_H - dbLayout.BORDER * 2, fill = COLOR.BACKGROUND, radius = dbLayout.RADIUS - dbLayout.BORDER / 2 })
     self.dbGrid = CardGrid.new({
-        parent = stage, x = D.PANEL_X, y = D.PANEL_Y, w = D.PANEL_W, h = D.PANEL_H,
-        columns = D.COLUMNS, cardW = D.CARD_W, cardH = D.CARD_H, pitchX = D.PITCH_X, pitchY = D.PITCH_Y,
-        view = { x = D.VIEW_X - D.PANEL_X, y = D.VIEW_Y - D.PANEL_Y, w = D.VIEW_W, h = D.VIEW_H },
-        origin = { x = D.GRID_X - D.PANEL_X, y = D.GRID_Y - D.PANEL_Y },
-        scrollbar = { x = D.SCROLLBAR_X - D.PANEL_X, y = D.SCROLLBAR_INSET, w = D.SCROLLBAR_W,
-            h = D.PANEL_H - D.SCROLLBAR_INSET * 2, minThumb = D.SCROLLBAR_MIN_THUMB, radius = D.SCROLLBAR_RADIUS,
-            grab = D.SCROLLBAR_GRAB, color = COLOR.SCROLLBAR },
-        frame = { color = COLOR.SELECTED_FRAME, margin = D.FRAME_MARGIN, width = D.FRAME_WIDTH },
+        parent = stage, x = dbLayout.PANEL_X, y = dbLayout.PANEL_Y, w = dbLayout.PANEL_W, h = dbLayout.PANEL_H,
+        columns = dbLayout.COLUMNS, cardW = dbLayout.CARD_W, cardH = dbLayout.CARD_H, pitchX = dbLayout.PITCH_X, pitchY = dbLayout.PITCH_Y,
+        view = { x = dbLayout.VIEW_X - dbLayout.PANEL_X, y = dbLayout.VIEW_Y - dbLayout.PANEL_Y, w = dbLayout.VIEW_W, h = dbLayout.VIEW_H },
+        origin = { x = dbLayout.GRID_X - dbLayout.PANEL_X, y = dbLayout.GRID_Y - dbLayout.PANEL_Y },
+        scrollbar = { x = dbLayout.SCROLLBAR_X - dbLayout.PANEL_X, y = dbLayout.SCROLLBAR_INSET, w = dbLayout.SCROLLBAR_W,
+            h = dbLayout.PANEL_H - dbLayout.SCROLLBAR_INSET * 2, minThumb = dbLayout.SCROLLBAR_MIN_THUMB, radius = dbLayout.SCROLLBAR_RADIUS,
+            grab = dbLayout.SCROLLBAR_GRAB, color = COLOR.SCROLLBAR },
+        frame = { color = COLOR.SELECTED_FRAME, margin = dbLayout.FRAME_MARGIN, width = dbLayout.FRAME_WIDTH },
         -- Marks database cards with the selection frame. _: card number (unused); item: the card.
         selected = function(_, item) return self.selectedCard ~= nil and self.selectedCard.code == item.code end,
         -- A mouse button went down on the database grid; handled by Scene:pressDatabase. index: card number or nil; button: 1|2; x, y: stage pixels.
         onPress = function(index, button, x, y) self:pressDatabase(index, button, x, y) end,
     })
-    Label.new({ parent = stage, x = D.TITLE_X, y = D.TITLE_Y, w = D.PANEL_W, text = "Database", size = E.TITLE_FONT,
-        color = COLOR.TITLE_TEXT, outline = COLOR.TITLE_OUTLINE, outlineSize = E.TITLE_OUTLINE })
-    self.dbCount = Label.new({ parent = stage, x = D.COUNT_RIGHT - D.COUNT_W, y = D.COUNT_Y, w = D.COUNT_W,
-        size = D.COUNT_FONT, color = COLOR.COUNT_TEXT, align = "right", text = "0 results" })
+    Label.new({ parent = stage, x = dbLayout.TITLE_X, y = dbLayout.TITLE_Y, w = dbLayout.PANEL_W, text = "Database", size = EDITOR.TITLE_FONT,
+        color = COLOR.TITLE_TEXT, outline = COLOR.TITLE_OUTLINE, outlineSize = EDITOR.TITLE_OUTLINE })
+    self.dbCount = Label.new({ parent = stage, x = dbLayout.COUNT_RIGHT - dbLayout.COUNT_W, y = dbLayout.COUNT_Y, w = dbLayout.COUNT_W,
+        size = dbLayout.COUNT_FONT, color = COLOR.COUNT_TEXT, align = "right", text = "0 results" })
 end
 
 -- Builds the search box and the two check boxes under it. stage: the editor's root element.
 function Scene:buildSearch(stage)
-    local S = E.SEARCH
-    local r = S.RECT
+    local searchLayout = EDITOR.SEARCH
+    local searchRect = searchLayout.RECT
     self.searchField = TextField.new({
-        parent = stage, x = r.x, y = r.y, w = r.w, h = r.h, text = self.searchText, size = S.FONT,
-        placeholder = "Search by card name...", look = "DECKEDIT", radius = S.RADIUS, borderWidth = S.BORDER,
-        padX = E.FIELD_PAD,
+        parent = stage, x = searchRect.x, y = searchRect.y, w = searchRect.w, h = searchRect.h, text = self.searchText, size = searchLayout.FONT,
+        placeholder = "Search by card name...", look = "DECKEDIT", radius = searchLayout.RADIUS, borderWidth = searchLayout.BORDER,
+        padX = EDITOR.FIELD_PAD,
         -- The search text changed: stores it and searches again. text: the new text.
         onChange = function(text)
             self.searchText = text
@@ -488,14 +488,14 @@ function Scene:buildSearch(stage)
         -- Enter in the search box: gives up keyboard focus.
         onSubmit = function() self.searchField:blur() end,
     })
-    local c = S.CHECKBOX
+    local checkboxLayout = searchLayout.CHECKBOX
     self.checkboxes = {}
     for i, option in ipairs(CHECK_OPTIONS) do
-        local labelY = S.FIRST_LABEL_Y + (i - 1) * S.ROW_PITCH
+        local labelY = searchLayout.FIRST_LABEL_Y + (i - 1) * searchLayout.ROW_PITCH
         self.checkboxes[i] = Checkbox.new({
-            parent = stage, x = S.LABEL_X, y = labelY + S.CHECK_HIT_DY, h = S.CHECK_HIT_H, label = option.label,
-            size = S.LABEL_FONT, color = COLOR.TEXT, accent = COLOR.ACCENT, boxRight = true, checked = self[option.key],
-            box = { w = c.w, h = c.h, radius = c.radius, border = c.border, gap = c.label_gap },
+            parent = stage, x = searchLayout.LABEL_X, y = labelY + searchLayout.CHECK_HIT_DY, h = searchLayout.CHECK_HIT_H, label = option.label,
+            size = searchLayout.LABEL_FONT, color = COLOR.TEXT, accent = COLOR.ACCENT, boxRight = true, checked = self[option.key],
+            box = { w = checkboxLayout.w, h = checkboxLayout.h, radius = checkboxLayout.radius, border = checkboxLayout.border, gap = checkboxLayout.label_gap },
             -- A check box was toggled: stores the value in the matching option and searches again. value: true when ticked.
             onChange = function(value)
                 self[option.key] = value
@@ -507,69 +507,69 @@ end
 
 -- Builds the Remove / Add / Save / Back buttons and the deck name box. stage: the editor's root element.
 function Scene:buildButtons(stage)
-    local B = E.BUTTONS
-    self.removeButton = Button.new({ parent = stage, x = B.REMOVE.x, y = B.REMOVE.y, w = B.REMOVE.w, h = B.REMOVE.h,
-        label = "Remove\nSelected", size = B.SMALL_FONT, style = "EDIT_REMOVE", radius = E.BUTTON_RADIUS, enabled = false,
+    local buttonLayout = EDITOR.BUTTONS
+    self.removeButton = Button.new({ parent = stage, x = buttonLayout.REMOVE.x, y = buttonLayout.REMOVE.y, w = buttonLayout.REMOVE.w, h = buttonLayout.REMOVE.h,
+        label = "Remove\nSelected", size = buttonLayout.SMALL_FONT, style = "EDIT_REMOVE", radius = EDITOR.BUTTON_RADIUS, enabled = false,
         -- Remove Selected button: takes the selected deck card out of the deck.
         onClick = function() self:removeSelectedCard() end })
-    self.addButton = Button.new({ parent = stage, x = B.ADD.x, y = B.ADD.y, w = B.ADD.w, h = B.ADD.h,
-        label = "Add\nSelected", size = B.SMALL_FONT, style = "EDIT_ADD", radius = E.BUTTON_RADIUS, enabled = false,
+    self.addButton = Button.new({ parent = stage, x = buttonLayout.ADD.x, y = buttonLayout.ADD.y, w = buttonLayout.ADD.w, h = buttonLayout.ADD.h,
+        label = "Add\nSelected", size = buttonLayout.SMALL_FONT, style = "EDIT_ADD", radius = EDITOR.BUTTON_RADIUS, enabled = false,
         -- Add Selected button: adds the selected database card (to the Side Deck while Shift is held).
         onClick = function() if self.selectedCard then self:addCard(self.selectedCard, shiftDown()) end end })
-    Button.new({ parent = stage, x = B.SAVE.x, y = B.SAVE.y, w = B.SAVE.w, h = B.SAVE.h, label = "Save Deck",
+    Button.new({ parent = stage, x = buttonLayout.SAVE.x, y = buttonLayout.SAVE.y, w = buttonLayout.SAVE.w, h = buttonLayout.SAVE.h, label = "Save Deck",
         -- Save button click: writes the current deck to its .ydk file.
-        size = B.BIG_FONT, style = "EDIT_ACCENT", radius = E.BUTTON_RADIUS, onClick = function() self:saveDeck() end })
+        size = buttonLayout.BIG_FONT, style = "EDIT_ACCENT", radius = EDITOR.BUTTON_RADIUS, onClick = function() self:saveDeck() end })
     self.nameField = TextField.new({
-        parent = stage, x = B.NAME.x, y = B.NAME.y, w = B.NAME.w, h = B.NAME.h, text = self.deckName, size = B.BIG_FONT,
-        placeholder = "Deck name", look = "DECKEDIT", radius = E.NAME_RADIUS, borderWidth = E.NAME_BORDER,
-        padX = E.FIELD_PAD, align = "center", maxLength = E.NAME_MAX_LENGTH,
+        parent = stage, x = buttonLayout.NAME.x, y = buttonLayout.NAME.y, w = buttonLayout.NAME.w, h = buttonLayout.NAME.h, text = self.deckName, size = buttonLayout.BIG_FONT,
+        placeholder = "Deck name", look = "DECKEDIT", radius = EDITOR.NAME_RADIUS, borderWidth = EDITOR.NAME_BORDER,
+        padX = EDITOR.FIELD_PAD, align = "center", maxLength = EDITOR.NAME_MAX_LENGTH,
         -- The deck name changed. text: the new name.
         onChange = function(text) self.deckName = text end,
         -- Enter in the name box: gives up keyboard focus.
         onSubmit = function() self.nameField:blur() end,
     })
-    Button.new({ parent = stage, x = B.BACK.x, y = B.BACK.y, w = B.BACK.w, h = B.BACK.h, label = "Back", size = B.BACK.FONT,
+    Button.new({ parent = stage, x = buttonLayout.BACK.x, y = buttonLayout.BACK.y, w = buttonLayout.BACK.w, h = buttonLayout.BACK.h, label = "Back", size = buttonLayout.BACK.FONT,
         -- Back button click: leaves the editor and returns to the deck list.
-        style = "EDIT_PANEL", radius = E.BUTTON_RADIUS, onClick = function() self:backToSelection() end })
+        style = "EDIT_PANEL", radius = EDITOR.BUTTON_RADIUS, onClick = function() self:backToSelection() end })
 end
 
 -- Builds the card info text and the status line. stage: the editor's root element.
 function Scene:buildInfo(stage)
-    local I = E.INFO
-    self.infoLabel = Label.new({ parent = stage, x = I.X, y = I.Y, w = I.W, h = UI.H - I.Y, size = I.FONT,
+    local infoLayout = EDITOR.INFO
+    self.infoLabel = Label.new({ parent = stage, x = infoLayout.X, y = infoLayout.Y, w = infoLayout.W, h = UI.H - infoLayout.Y, size = infoLayout.FONT,
         color = COLOR.TEXT, wrap = true })
-    self.statusLabel = Label.new({ parent = stage, x = I.STATUS_X, y = I.STATUS_Y, w = I.STATUS_W, size = I.STATUS_FONT,
+    self.statusLabel = Label.new({ parent = stage, x = infoLayout.STATUS_X, y = infoLayout.STATUS_Y, w = infoLayout.STATUS_W, size = infoLayout.STATUS_FONT,
         color = COLOR.STATUS_TEXT, text = self.status })
 end
 
--- Builds one deck panel on the right (Main / Extra / Side). stage: the editor's root element; cfg: an entry of E.SECTIONS.
+-- Builds one deck panel on the right (Main / Extra / Side). stage: the editor's root element; cfg: an entry of EDITOR.SECTIONS.
 function Scene:buildSection(stage, cfg)
-    local R = E.RIGHT
-    Panel.new({ parent = stage, x = R.X, y = cfg.y, w = R.W, h = cfg.h, fill = COLOR.PANEL, radius = R.RADIUS })
-    Panel.new({ parent = stage, x = R.X + R.BORDER, y = cfg.y + R.BORDER, w = R.W - R.BORDER * 2, h = cfg.h - R.BORDER * 2,
-        fill = COLOR.BACKGROUND, radius = R.RADIUS - R.BORDER / 2 })
+    local rightLayout = EDITOR.RIGHT
+    Panel.new({ parent = stage, x = rightLayout.X, y = cfg.y, w = rightLayout.W, h = cfg.h, fill = COLOR.PANEL, radius = rightLayout.RADIUS })
+    Panel.new({ parent = stage, x = rightLayout.X + rightLayout.BORDER, y = cfg.y + rightLayout.BORDER, w = rightLayout.W - rightLayout.BORDER * 2, h = cfg.h - rightLayout.BORDER * 2,
+        fill = COLOR.BACKGROUND, radius = rightLayout.RADIUS - rightLayout.BORDER / 2 })
     self.grids[cfg.id] = CardGrid.new({
-        parent = stage, x = R.X, y = cfg.y, w = R.W, h = cfg.h,
-        columns = E.DECK_COLUMNS, cardW = R.CARD_W, cardH = R.CARD_H, pitchX = R.PITCH_X, pitchY = R.PITCH_Y,
-        view = { x = R.BORDER, y = R.BORDER, w = R.W - R.BORDER * 2, h = cfg.h - R.BORDER * 2 },
-        origin = { x = R.CARDS_X - R.X, y = R.CARDS_DY },
-        rows = cfg.rows, snap = true, centerPartial = E.CENTER_PARTIAL_ROWS,
-        scrollbar = { x = R.W - R.BORDER - R.SCROLL_W - R.SCROLL_RIGHT, y = R.BORDER + R.SCROLL_INSET, w = R.SCROLL_W,
-            h = cfg.h - R.BORDER * 2 - R.SCROLL_INSET * 2, minThumb = R.SCROLL_MIN, radius = R.SCROLL_W / 2,
+        parent = stage, x = rightLayout.X, y = cfg.y, w = rightLayout.W, h = cfg.h,
+        columns = EDITOR.DECK_COLUMNS, cardW = rightLayout.CARD_W, cardH = rightLayout.CARD_H, pitchX = rightLayout.PITCH_X, pitchY = rightLayout.PITCH_Y,
+        view = { x = rightLayout.BORDER, y = rightLayout.BORDER, w = rightLayout.W - rightLayout.BORDER * 2, h = cfg.h - rightLayout.BORDER * 2 },
+        origin = { x = rightLayout.CARDS_X - rightLayout.X, y = rightLayout.CARDS_DY },
+        rows = cfg.rows, snap = true, centerPartial = EDITOR.CENTER_PARTIAL_ROWS,
+        scrollbar = { x = rightLayout.W - rightLayout.BORDER - rightLayout.SCROLL_W - rightLayout.SCROLL_RIGHT, y = rightLayout.BORDER + rightLayout.SCROLL_INSET, w = rightLayout.SCROLL_W,
+            h = cfg.h - rightLayout.BORDER * 2 - rightLayout.SCROLL_INSET * 2, minThumb = rightLayout.SCROLL_MIN, radius = rightLayout.SCROLL_W / 2,
             color = COLOR.SCROLLBAR, draggable = false },
-        frame = { color = COLOR.SELECTED_FRAME, margin = R.FRAME_MARGIN, width = R.FRAME_WIDTH },
+        frame = { color = COLOR.SELECTED_FRAME, margin = rightLayout.FRAME_MARGIN, width = rightLayout.FRAME_WIDTH },
         -- Marks the selected deck card with the selection frame. i: card number inside this section.
         selected = function(i)
-            local s = self.selectedDeckCard
-            return s ~= nil and s.section == cfg.id and s.index == i
+            local selected = self.selectedDeckCard
+            return selected ~= nil and selected.section == cfg.id and selected.index == i
         end,
         -- A mouse button went down on this deck section; handled by Scene:pressDeck. index: card number or nil; button: 1|2; x, y: stage pixels.
         onPress = function(index, button, x, y) self:pressDeck(cfg.id, index, button, x, y) end,
     })
-    Label.new({ parent = stage, x = R.TITLE_X, y = cfg.y + R.TITLE_DY, w = R.W, text = cfg.label, size = E.TITLE_FONT,
-        color = COLOR.TITLE_TEXT, outline = COLOR.TITLE_OUTLINE, outlineSize = E.TITLE_OUTLINE })
-    self.countLabels[cfg.id] = Label.new({ parent = stage, x = R.X, y = cfg.y + R.COUNT_DY, w = R.W - R.COUNT_RIGHT,
-        size = R.COUNT_FONT, color = COLOR.COUNT_TEXT, align = "right" })
+    Label.new({ parent = stage, x = rightLayout.TITLE_X, y = cfg.y + rightLayout.TITLE_DY, w = rightLayout.W, text = cfg.label, size = EDITOR.TITLE_FONT,
+        color = COLOR.TITLE_TEXT, outline = COLOR.TITLE_OUTLINE, outlineSize = EDITOR.TITLE_OUTLINE })
+    self.countLabels[cfg.id] = Label.new({ parent = stage, x = rightLayout.X, y = cfg.y + rightLayout.COUNT_DY, w = rightLayout.W - rightLayout.COUNT_RIGHT,
+        size = rightLayout.COUNT_FONT, color = COLOR.COUNT_TEXT, align = "right" })
 end
 
 -- The card shown in the preview: the one being dragged or under the mouse, else the selected one.
@@ -584,7 +584,7 @@ end
 function Scene:setPreview(card, force)
     if card == self.shownCard and not force then return end
     self.shownCard = card
-    local P = E.PREVIEW
+    local previewLayout = EDITOR.PREVIEW
     self.previewHint:setVisible(card == nil)
     self.previewName:setVisible(card ~= nil)
     self.previewImage:setVisible(card ~= nil)
@@ -595,16 +595,16 @@ function Scene:setPreview(card, force)
     end
 
     local name = card:displayName()
-    self.previewName:setSize(fitSize(name, P.W - P.PAD * 2, P.NAME_FONTS))
+    self.previewName:setSize(fitSize(name, previewLayout.W - previewLayout.PAD * 2, previewLayout.NAME_FONTS))
     self.previewName:setText(name)
     self.previewImage:setCard(card.code)
 
     -- effect text: shrink the font until it fits above the bottom of the screen
     local str = card:descriptionText()
-    local width = P.W - P.PAD * 2
-    local size = P.DESC_FONTS[#P.DESC_FONTS]
-    for _, candidate in ipairs(P.DESC_FONTS) do
-        if P.DESC_Y + UI.wrappedHeight(str, candidate, width) <= UI.H - P.DESC_BOTTOM_MARGIN then
+    local width = previewLayout.W - previewLayout.PAD * 2
+    local size = previewLayout.DESC_FONTS[#previewLayout.DESC_FONTS]
+    for _, candidate in ipairs(previewLayout.DESC_FONTS) do
+        if previewLayout.DESC_Y + UI.wrappedHeight(str, candidate, width) <= UI.H - previewLayout.DESC_BOTTOM_MARGIN then
             size = candidate
             break
         end
@@ -619,14 +619,14 @@ end
 ----------------------------------------------------------------------------------------------
 
 -- The deck section under a stage point (the border strips where two panels meet belong to the inner one).
--- x, y: stage pixels. Returns an entry of E.SECTIONS or nil.
+-- x, y: stage pixels. Returns an entry of EDITOR.SECTIONS or nil.
 function Scene:sectionAt(x, y)
-    local R = E.RIGHT
-    if x < R.X or x > R.X + R.W then return nil end
-    for _, cfg in ipairs(E.SECTIONS) do
-        if y >= cfg.y + R.BORDER and y <= cfg.y + cfg.h - R.BORDER then return cfg end
+    local rightLayout = EDITOR.RIGHT
+    if x < rightLayout.X or x > rightLayout.X + rightLayout.W then return nil end
+    for _, cfg in ipairs(EDITOR.SECTIONS) do
+        if y >= cfg.y + rightLayout.BORDER and y <= cfg.y + cfg.h - rightLayout.BORDER then return cfg end
     end
-    for _, cfg in ipairs(E.SECTIONS) do
+    for _, cfg in ipairs(EDITOR.SECTIONS) do
         if y >= cfg.y and y <= cfg.y + cfg.h then return cfg end
     end
 end
@@ -648,12 +648,12 @@ end
 
 -- Turns the pending press into a drag: a ghost of the card now follows the mouse.
 function Scene:startDrag()
-    local p, D = self.press, E.DRAG
-    local ghost = { x = self.mx, y = self.my, w = p.w, h = p.h, alpha = D.GHOST_ALPHA }
-    self.drag = { source = p.source, card = p.card, section = p.section, index = p.index, origin = { x = p.cx, y = p.cy }, ghost = ghost }
-    if p.source == "deck" then self.grids[p.section]:setFaded(p.index) end
+    local press, dragLayout = self.press, EDITOR.DRAG
+    local ghost = { x = self.mx, y = self.my, w = press.w, h = press.h, alpha = dragLayout.GHOST_ALPHA }
+    self.drag = { source = press.source, card = press.card, section = press.section, index = press.index, origin = { x = press.cx, y = press.cy }, ghost = ghost }
+    if press.source == "deck" then self.grids[press.section]:setFaded(press.index) end
     -- a card taken from the big database grid shrinks to the size it will have in a deck
-    flux.to(ghost, D.SHRINK_TIME, { w = E.RIGHT.CARD_W, h = E.RIGHT.CARD_H }):ease("quadout")
+    flux.to(ghost, dragLayout.SHRINK_TIME, { w = EDITOR.RIGHT.CARD_W, h = EDITOR.RIGHT.CARD_H }):ease("quadout")
 end
 
 -- Clears the marks a drag leaves on the grids (faded source card, insertion bar).
@@ -675,9 +675,9 @@ function Scene:cancelDrag(drag)
     ghost.card = drag.card
     fading[#fading + 1] = ghost
     -- Tween completion: removes the finished ghost from the fading list.
-    flux.to(ghost, E.DRAG.RETURN_TIME, { x = drag.origin.x, y = drag.origin.y, alpha = 0 }):ease("quadout"):oncomplete(function()
-        for i, g in ipairs(fading) do
-            if g == ghost then table.remove(fading, i) break end
+    flux.to(ghost, EDITOR.DRAG.RETURN_TIME, { x = drag.origin.x, y = drag.origin.y, alpha = 0 }):ease("quadout"):oncomplete(function()
+        for i, entry in ipairs(fading) do
+            if entry == ghost then table.remove(fading, i) break end
         end
     end)
 end
@@ -747,7 +747,7 @@ function Scene:pressDatabase(index, button, x, y)
 
     -- select it (double-click adds it); moving the mouse with the button held drags it
     local now = love.timer.getTime()
-    local again = self.lastClick and self.lastClick.code == card.code and now - self.lastClick.time < E.DOUBLE_CLICK_SECONDS
+    local again = self.lastClick and self.lastClick.code == card.code and now - self.lastClick.time < EDITOR.DOUBLE_CLICK_SECONDS
     self.selectedCard = card
     if again then
         self:addCard(card, shiftDown())
@@ -804,7 +804,7 @@ function Scene:update(dt)
         local dx, dy = mx - press.x, my - press.y
         if not down then
             self.press = nil
-        elseif dx * dx + dy * dy > E.DRAG.THRESHOLD * E.DRAG.THRESHOLD then
+        elseif dx * dx + dy * dy > EDITOR.DRAG.THRESHOLD * EDITOR.DRAG.THRESHOLD then
             self:startDrag()
         end
     end
@@ -832,7 +832,7 @@ function Scene:update(dt)
 
     self.removeButton:setEnabled(self.selectedDeckCard ~= nil)
     self.addButton:setEnabled(self.selectedCard ~= nil)
-    if self.status ~= "" and love.timer.getTime() - self.statusTime >= E.STATUS_SECONDS then
+    if self.status ~= "" and love.timer.getTime() - self.statusTime >= EDITOR.STATUS_SECONDS then
         self.status = ""
         self.statusLabel:setText("")
     end
@@ -841,23 +841,23 @@ end
 -- Paints what floats above the widgets: drop outlines and the dragged card. Called by UI.draw in stage space.
 function Scene:drawOverlay()
     if self.view ~= "editor" then return end
-    local drag, D = self.drag, E.DRAG
+    local drag, dragLayout = self.drag, EDITOR.DRAG
     local target = drag and drag.target
     if target and target.kind == "database" then
-        local P = E.DB
-        borderRect(COLOR.DROP_REMOVE, P.PANEL_X, P.PANEL_Y, P.PANEL_W, P.PANEL_H, P.RADIUS, D.OUTLINE)
-        love.graphics.setFont(UI.measureFont(E.TITLE_FONT))
+        local dbLayout = EDITOR.DB
+        borderRect(COLOR.DROP_REMOVE, dbLayout.PANEL_X, dbLayout.PANEL_Y, dbLayout.PANEL_W, dbLayout.PANEL_H, dbLayout.RADIUS, dragLayout.OUTLINE)
+        love.graphics.setFont(UI.measureFont(EDITOR.TITLE_FONT))
         gfx.color(COLOR.TITLE_TEXT)
-        love.graphics.printf(D.REMOVE_LABEL, P.PANEL_X, P.PANEL_Y + D.REMOVE_LABEL_Y, P.PANEL_W, "center")
+        love.graphics.printf(dragLayout.REMOVE_LABEL, dbLayout.PANEL_X, dbLayout.PANEL_Y + dragLayout.REMOVE_LABEL_Y, dbLayout.PANEL_W, "center")
     elseif target and target.kind == "section" then
-        local cfg, R = sectionConfig(target.section), E.RIGHT
-        borderRect(target.valid and COLOR.DROP_VALID or COLOR.DROP_INVALID, R.X, cfg.y, R.W, cfg.h, R.RADIUS, D.OUTLINE)
+        local cfg, rightLayout = sectionConfig(target.section), EDITOR.RIGHT
+        borderRect(target.valid and COLOR.DROP_VALID or COLOR.DROP_INVALID, rightLayout.X, cfg.y, rightLayout.W, cfg.h, rightLayout.RADIUS, dragLayout.OUTLINE)
     end
-    -- Paints one floating card (dragged or flying back). g: ghost table { x, y, w, h, alpha, card }.
-    local function ghost(g)
-        gfx.drawCardAt(g.card.code, g.x, g.y, g.w, g.h, { alpha = g.alpha, shadow = D.GHOST_SHADOW })
+    -- Paints one floating card (dragged or flying back). floating: ghost table { x, y, width, height, alpha, card }.
+    local function ghost(floating)
+        gfx.drawCardAt(floating.card.code, floating.x, floating.y, floating.w, floating.h, { alpha = floating.alpha, shadow = dragLayout.GHOST_SHADOW })
     end
-    for _, g in ipairs(self.fadingGhosts) do ghost(g) end
+    for _, floating in ipairs(self.fadingGhosts) do ghost(floating) end
     if drag then
         drag.ghost.card = drag.card
         ghost(drag.ghost)
@@ -869,7 +869,7 @@ function Scene:wheelmoved(_, dy)
     if self.view ~= "editor" or not self.dbGrid then return end
     local mx, my = UI.mouse()
     if overDatabase(mx, my) then
-        self.dbGrid:scrollBy(-dy * E.DB.SCROLL_STEP)
+        self.dbGrid:scrollBy(-dy * EDITOR.DB.SCROLL_STEP)
         return
     end
     local cfg = self:sectionAt(mx, my)

@@ -11,8 +11,8 @@ local function pick(rng, list) return list[rng:random(#list)] end
 -- Entries of an action list that can be used right now. actions: list of { role, enabled, run }; role: optional filter.
 local function usable(actions, role)
     local out = {}
-    for _, a in ipairs(actions) do
-        if a.enabled ~= false and (role == nil or a.role == role) then out[#out + 1] = a end
+    for _, action in ipairs(actions) do
+        if action.enabled ~= false and (role == nil or action.role == role) then out[#out + 1] = action end
     end
     return out
 end
@@ -51,8 +51,8 @@ local function stepBoard(out, rng, stuck, hasActions)
     end
     if #out.zones > 0 then pick(rng, out.zones).run() return true end
 
-    for _, b in ipairs(out.buttons) do
-        if b.enabled and b.label == "Confirm" then b.run() return true end
+    for _, button in ipairs(out.buttons) do
+        if button.enabled and button.label == "Confirm" then button.run() return true end
     end
 
     if #out.cards > 0 and (not hasActions or rng:random(10) <= 7) and stuck < 8 then
@@ -130,7 +130,7 @@ return function(switch, steps)
     local match = scene.session
     print(("ui actions=%d turn=%d finished=%s invalid-notices=%d pile-opens=%d pile-responses=%d"):format(
         actions, match.turn, tostring(match.finished), notices, stats.pileOpens, stats.pileResponses))
-    for kind, n in pairs(kinds) do print("  " .. kind, n) end
+    for kind, count in pairs(kinds) do print("  " .. kind, count) end
     print("-- recent requests --")
     for _, line in ipairs(recent) do print(line) end
     for i = math.max(1, #match.log - 8), #match.log do print(match.log[i]) end

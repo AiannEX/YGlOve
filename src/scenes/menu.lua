@@ -1,6 +1,6 @@
 -- Title screen: choose how to play. One Button widget per entry.
 local UI = require("src.ui.ui")
-local K = require("src.engine.luaconstants")
+local Config = require("src.config")
 local Label = require("src.ui.widgets.label")
 local Button = require("src.ui.widgets.button")
 
@@ -19,17 +19,17 @@ local ENTRIES = {
 -- Builds the title screen. switch: scene switcher from main.lua.
 function Scene.new(switch)
     local self = setmetatable({ switch = switch }, Scene)
-    local S = K.MENU
-    self.stage = UI.newStage("menu", K.COLOR.BACKGROUND)
-    Label.new({ parent = self.stage, x = 0, y = S.TITLE_Y, w = UI.W, text = "YGlOve", size = S.TITLE_FONT,
-        color = K.COLOR.TITLE, align = "center" })
-    Label.new({ parent = self.stage, x = 0, y = S.SUBTITLE_Y, w = UI.W, text = "Yu-Gi-Oh! on the EDOPro core",
-        size = S.SUBTITLE_FONT, color = K.COLOR.SUBTITLE, align = "center" })
+    local layout = Config.MENU
+    self.stage = UI.newStage("menu", Config.COLOR.BACKGROUND)
+    Label.new({ parent = self.stage, x = 0, y = layout.TITLE_Y, w = UI.W, text = "YGlOve", size = layout.TITLE_FONT,
+        color = Config.COLOR.TITLE, align = "center" })
+    Label.new({ parent = self.stage, x = 0, y = layout.SUBTITLE_Y, w = UI.W, text = "Yu-Gi-Oh! on the EDOPro core",
+        size = layout.SUBTITLE_FONT, color = Config.COLOR.SUBTITLE, align = "center" })
     self.buttons = {}
     for i, entry in ipairs(ENTRIES) do
         self.buttons[i] = Button.new({
-            parent = self.stage, x = UI.W / 2 - S.BUTTON_W / 2, y = S.BUTTON_Y + (i - 1) * S.BUTTON_PITCH,
-            w = S.BUTTON_W, h = S.BUTTON_H, label = entry.label, size = S.BUTTON_FONT,
+            parent = self.stage, x = UI.W / 2 - layout.BUTTON_W / 2, y = layout.BUTTON_Y + (i - 1) * layout.BUTTON_PITCH,
+            w = layout.BUTTON_W, h = layout.BUTTON_H, label = entry.label, size = layout.BUTTON_FONT,
             -- Button click: runs this menu entry (see Scene:choose). entry: the ENTRIES item of the button.
             onClick = function() self:choose(entry) end,
         })

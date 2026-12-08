@@ -7,11 +7,11 @@
 --   UI.init()                      once, in love.load
 --   UI.update(dt) / UI.draw()      every frame, from main.lua
 --   UI.textinput / keypressed / wheelmoved   forwarded from the love callbacks
-local K = require("src.engine.luaconstants")
+local Config = require("src.config")
 
 local UI = {}
 
-UI.W, UI.H = K.SCREEN.W, K.SCREEN.H
+UI.W, UI.H = Config.SCREEN.W, Config.SCREEN.H
 
 local flex, Context, Input, Color
 local scale, offsetX, offsetY = 1, 0, 0
@@ -55,7 +55,7 @@ function UI.init()
         immediateMode = false,
         performanceMonitoring = false,
         keyboardNavigation = false,
-        reportingLogLevel = K.UI.FLEX_LOG_LEVEL,
+        reportingLogLevel = Config.UI.FLEX_LOG_LEVEL,
     })
     -- FlexLove lays out against this viewport instead of the real window (see the file comment)
     Context._cachedViewport = { width = UI.W, height = UI.H }
@@ -94,20 +94,20 @@ function UI.flex() return flex end
 ----------------------------------------------------------------------------------------------
 
 -- Turns a palette entry { r, g, b [, a] } into a FlexLove Color; `alpha` overrides the entry's own.
-function UI.color(c, alpha)
-    c = c or K.COLOR.TEXT
-    return Color.new(c[1], c[2], c[3], alpha or c[4] or 1)
+function UI.color(color, alpha)
+    color = color or Config.COLOR.TEXT
+    return Color.new(color[1], color[2], color[3], alpha or color[4] or 1)
 end
 
--- True when the optional UI font file exists (K.FONT.PATH).
+-- True when the optional UI font file exists (Config.FONT.PATH).
 function UI.fontExists()
-    return K.FONT.PATH ~= nil and love.filesystem.getInfo(K.FONT.PATH, "file") ~= nil
+    return Config.FONT.PATH ~= nil and love.filesystem.getInfo(Config.FONT.PATH, "file") ~= nil
 end
 
 -- Creates a FlexLove element from a property table. props: any FlexLove element property; the UI
 -- font is added automatically when the project ships one. Returns the element.
 function UI.new(props)
-    if props.fontFamily == nil and UI.fontExists() then props.fontFamily = K.FONT.PATH end
+    if props.fontFamily == nil and UI.fontExists() then props.fontFamily = Config.FONT.PATH end
     -- Widgets draw their own pressed look, so FlexLove's grey "pressed" overlay is switched off
     if props.disableHighlight == nil then props.disableHighlight = true end
     if props.onEvent then props.onEvent = UI.guard(props.onEvent) end
@@ -141,12 +141,12 @@ end
 
 -- A font used only for measuring text (cached per size).
 function UI.measureFont(size)
-    local f = measuring[size]
-    if not f then
-        f = UI.fontExists() and love.graphics.newFont(K.FONT.PATH, size) or love.graphics.newFont(size)
-        measuring[size] = f
+    local font = measuring[size]
+    if not font then
+        font = UI.fontExists() and love.graphics.newFont(Config.FONT.PATH, size) or love.graphics.newFont(size)
+        measuring[size] = font
     end
-    return f
+    return font
 end
 
 -- Height of one line of text at a font size.
@@ -154,9 +154,9 @@ function UI.lineHeight(size) return UI.measureFont(size):getHeight() end
 
 -- Height of `text` wrapped to `width` pixels at a font size.
 function UI.wrappedHeight(text, size, width)
-    local f = UI.measureFont(size)
-    local _, lines = f:getWrap(text, width)
-    return #lines * f:getHeight()
+    local font = UI.measureFont(size)
+    local _, lines = font:getWrap(text, width)
+    return #lines * font:getHeight()
 end
 
 ----------------------------------------------------------------------------------------------
@@ -165,9 +165,9 @@ end
 
 -- Recomputes the stage scale and offset from the window size (letterboxed, centred).
 function applyScale()
-    local w, h = love.graphics.getDimensions()
-    scale = math.min(w / UI.W, h / UI.H)
-    offsetX, offsetY = (w - UI.W * scale) / 2, (h - UI.H * scale) / 2
+    local width, height = love.graphics.getDimensions()
+    scale = math.min(width / UI.W, height / UI.H)
+    offsetX, offsetY = (width - UI.W * scale) / 2, (height - UI.H * scale) / 2
 end
 
 -- Converts window pixels (love mouse events) to stage pixels.
@@ -219,19 +219,19 @@ function UI.beginStage()
     if not realSetScissor then
         realSetScissor, realGetScissor = love.graphics.setScissor, love.graphics.getScissor
         -- stage pixels in, window pixels out; nil clears back to the letterbox
-        love.graphics.setScissor = function(x, y, w, h)
+        love.graphics.setScissor = function(x, y, width, height)
             if x == nil then
                 realSetScissor(math.floor(offsetX), math.floor(offsetY), math.ceil(UI.W * scale), math.ceil(UI.H * scale))
             else
                 realSetScissor(math.floor(x * scale + offsetX), math.floor(y * scale + offsetY),
-                    math.ceil(w * scale), math.ceil(h * scale))
+                    math.ceil(width * scale), math.ceil(height * scale))
             end
         end
-        -- Replacement for love.graphics.getScissor that reports the clip in stage pixels. Returns x, y, w, h or nil when no clip is set.
+        -- Replacement for love.graphics.getScissor that reports the clip in stage pixels. Returns x, y, width, h or nil when no clip is set.
         love.graphics.getScissor = function()
-            local x, y, w, h = realGetScissor()
+            local x, y, width, height = realGetScissor()
             if not x then return nil end
-            return (x - offsetX) / scale, (y - offsetY) / scale, w / scale, h / scale
+            return (x - offsetX) / scale, (y - offsetY) / scale, width / scale, height / scale
         end
     end
     love.graphics.setScissor()

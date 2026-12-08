@@ -1,16 +1,16 @@
 -- CardGrid: a scrolling grid of cards, painted in one pass. It is the shared building block of the
 -- deck editor (database results, Main/Extra/Side Deck) and of the card-list dialogs.
 --
---   local g = CardGrid.new({ parent = panel, x = 0, y = 0, w = 600, h = 500,
+--   local grid = CardGrid.new({ parent = panel, x = 0, y = 0, w = 600, h = 500,
 --       columns = 6, cardW = 90, cardH = 131, pitchX = 98, pitchY = 140,
 --       view = { x = 10, y = 60, w = 580, h = 420 },        -- clip rectangle, relative to the widget
 --       origin = { x = 12, y = 60 },                       -- where card 1 sits, relative to the widget
 --       onPress = function(index, button, x, y) end })
---   g:setItems(list)      -- each item needs .code; may also have .faceDown .enabled .caption .badge
+--   grid:setItems(list)      -- each item needs .code; may also have .faceDown .enabled .caption .badge
 --
 -- Scrolling is in pixels. All positions handed to callbacks are stage pixels.
 local UI = require("src.ui.ui")
-local K = require("src.engine.luaconstants")
+local Config = require("src.config")
 local Widget = require("src.ui.widgets.widget")
 local gfx = require("src.ui.gfx")
 
@@ -25,7 +25,7 @@ local CardGrid = Widget.subclass()
 --   snap                    scroll only by whole rows (the deck sections do this; the last row stays fully visible)
 --   centerPartial           centre a last row that is not full (the deck sections do this)
 --   caption                 height of the caption line under each card (0 = none)
---   scrollbar = { x, w, y, h, minThumb, radius, color, grab, draggable }  (relative to the widget)
+--   scrollbar = { x, w, y, markerHeight, minThumb, radius, color, grab, draggable }  (relative to the widget)
 --   selected(index, item)   returns true for items that get the selection frame
 --   frame = { color, margin, width }   selection frame look
 --   highlight               "SELECTABLE"... outline kind drawn around enabled items when onItem is used
@@ -122,7 +122,7 @@ end
 
 -- Rectangle (stage pixels) of item `index`, whether visible or not. Returns { x, y, w, h }.
 function CardGrid:slotRect(index)
-    local e = self.element
+    local element = self.element
     local row, col = math.floor((index - 1) / self.cols), (index - 1) % self.cols
     local offset = 0
     if self.centerPartial then
@@ -131,16 +131,16 @@ function CardGrid:slotRect(index)
         if inRow < self.cols then offset = (self.cols - inRow) * self.pitchX / 2 end
     end
     return {
-        x = e.x + self.origin.x + offset + col * self.pitchX,
-        y = e.y + self.origin.y + row * self.pitchY - self.scroll,
+        x = element.x + self.origin.x + offset + col * self.pitchX,
+        y = element.y + self.origin.y + row * self.pitchY - self.scroll,
         w = self.cardW, h = self.cardH,
     }
 end
 
 -- The view rectangle in stage pixels.
 function CardGrid:viewRect()
-    local e = self.element
-    return { x = e.x + self.view.x, y = e.y + self.view.y, w = self.view.w, h = self.view.h }
+    local element = self.element
+    return { x = element.x + self.view.x, y = element.y + self.view.y, w = self.view.w, h = self.view.h }
 end
 
 -- Item under a stage point, or nil. Only the part of a card inside the view counts.
@@ -193,13 +193,13 @@ end
 
 -- Scroll bar geometry in stage pixels: track rect and thumb rect (thumb nil when nothing scrolls).
 function CardGrid:scrollbar()
-    local S, e = self.opts.scrollbar, self.element
-    if not S then return nil, nil end
-    local track = { x = e.x + S.x, y = e.y + S.y, w = S.w, h = S.h }
+    local scrollbar, element = self.opts.scrollbar, self.element
+    if not scrollbar then return nil, nil end
+    local track = { x = element.x + scrollbar.x, y = element.y + scrollbar.y, w = scrollbar.w, h = scrollbar.h }
     local maxScroll = self:maxScroll()
     if maxScroll <= 0 then return track, nil end
     local contentH = maxScroll + self.view.h
-    local thumbH = math.max(S.minThumb or 20, track.h * self.view.h / contentH)
+    local thumbH = math.max(scrollbar.minThumb or 20, track.h * self.view.h / contentH)
     local thumbY = track.y + (track.h - thumbH) * (self.scroll / maxScroll)
     return track, { x = track.x, y = thumbY, w = track.w, h = thumbH }
 end
@@ -223,9 +223,9 @@ function CardGrid:handleEvent(event)
     if event.type ~= "press" then return end
     local x, y, button = event.x, event.y, event.button or 1
     local track, thumb = self:scrollbar()
-    local S = self.opts.scrollbar
-    if track and thumb and button == 1 and (S.draggable ~= false) then
-        local grab = S.grab or 0
+    local scrollbar = self.opts.scrollbar
+    if track and thumb and button == 1 and (scrollbar.draggable ~= false) then
+        local grab = scrollbar.grab or 0
         if gfx.inside({ x = track.x - grab, y = track.y, w = track.w + grab * 2, h = track.h }, x, y) then
             self.thumbDrag = { offset = (y >= thumb.y and y <= thumb.y + thumb.h) and (y - thumb.y) or thumb.h / 2 }
             self:dragThumbTo(y)
@@ -260,8 +260,8 @@ end
 
 -- True when the stage point is inside the grid's whole rectangle (not only the card area).
 function CardGrid:contains(x, y)
-    local e = self.element
-    return e ~= nil and x >= e.x and x <= e.x + e.width and y >= e.y and y <= e.y + e.height
+    local element = self.element
+    return element ~= nil and x >= element.x and x <= element.x + element.width and y >= element.y and y <= element.y + element.height
 end
 
 ----------------------------------------------------------------------------------------------
@@ -270,55 +270,55 @@ end
 
 -- Paints the visible cards, selection frames, the insertion bar and the scroll bar (called by FlexLove).
 function CardGrid:draw()
-    local o, e = self.opts, self.element
-    if not e then return end
-    local v = self:viewRect()
-    gfx.pushClip(v.x, v.y, v.w, v.h)
+    local options, element = self.opts, self.element
+    if not element then return end
+    local view = self:viewRect()
+    gfx.pushClip(view.x, view.y, view.w, view.h)
     local first, last = self:visibleRange()
     for i = first, last do
         local item = self.items[i]
-        local r = self:slotRect(i)
+        local rect = self:slotRect(i)
         local enabled = item.enabled ~= false
         if self.faded == i then
-            gfx.drawCardAt(item.code, r.x + r.w / 2, r.y + r.h / 2, r.w, r.h, { alpha = K.DECKEDIT.DRAG.SOURCE_ALPHA })
-        elseif item.faceDown or not enabled or o.drawCard then
-            gfx.drawCardAt(item.code, r.x + r.w / 2, r.y + r.h / 2, r.w, r.h, { faceDown = item.faceDown, dim = not enabled })
+            gfx.drawCardAt(item.code, rect.x + rect.w / 2, rect.y + rect.h / 2, rect.w, rect.h, { alpha = Config.DECKEDIT.DRAG.SOURCE_ALPHA })
+        elseif item.faceDown or not enabled or options.drawCard then
+            gfx.drawCardAt(item.code, rect.x + rect.w / 2, rect.y + rect.h / 2, rect.w, rect.h, { faceDown = item.faceDown, dim = not enabled })
         else
-            gfx.drawFace(item.code, r.x, r.y, r.w, r.h)
+            gfx.drawFace(item.code, rect.x, rect.y, rect.w, rect.h)
         end
-        local f = o.frame
-        if item.selected or (o.selected and o.selected(i, item)) then
-            if f then
-                love.graphics.setLineWidth(f.width)
-                gfx.color(f.color)
-                love.graphics.rectangle("line", r.x - f.margin + f.width / 2, r.y - f.margin + f.width / 2,
-                    r.w + f.margin * 2 - f.width, r.h + f.margin * 2 - f.width)
+        local frame = options.frame
+        if item.selected or (options.selected and options.selected(i, item)) then
+            if frame then
+                love.graphics.setLineWidth(frame.width)
+                gfx.color(frame.color)
+                love.graphics.rectangle("line", rect.x - frame.margin + frame.width / 2, rect.y - frame.margin + frame.width / 2,
+                    rect.w + frame.margin * 2 - frame.width, rect.h + frame.margin * 2 - frame.width)
                 love.graphics.setLineWidth(1)
             else
-                gfx.highlight("SELECTED", r.x, r.y, r.w, r.h, K.UI.OUTLINE.WIDTH)
+                gfx.highlight("SELECTED", rect.x, rect.y, rect.w, rect.h, Config.UI.OUTLINE.WIDTH)
             end
-        elseif o.highlight and enabled then
-            gfx.highlight(o.highlight, r.x, r.y, r.w, r.h, K.UI.OUTLINE.WIDTH_THIN)
+        elseif options.highlight and enabled then
+            gfx.highlight(options.highlight, rect.x, rect.y, rect.w, rect.h, Config.UI.OUTLINE.WIDTH_THIN)
         end
-        if item.badge then gfx.badge(item.badge, r.x + (o.badgeOffset or 4), r.y + (o.badgeOffset or 4), 0, 0, 0) end
+        if item.badge then gfx.badge(item.badge, rect.x + (options.badgeOffset or 4), rect.y + (options.badgeOffset or 4), 0, 0, 0) end
         if item.caption and self.captionH > 0 then
-            love.graphics.setFont(gfx.font(o.captionFont or K.FONT.XS))
-            gfx.color(K.COLOR.TEXT_SOFT)
-            love.graphics.printf(item.caption, r.x - 6, r.y + r.h + 4, r.w + 12, "center")
+            love.graphics.setFont(gfx.font(options.captionFont or Config.FONT.XS))
+            gfx.color(Config.COLOR.TEXT_SOFT)
+            love.graphics.printf(item.caption, rect.x - 6, rect.y + rect.h + 4, rect.w + 12, "center")
         end
     end
     if self.marker then
-        local x, y, h = self:markerPosition(self.marker)
-        gfx.color(K.COLOR.DECKEDIT.DROP_MARKER)
-        love.graphics.rectangle("fill", x - 2, y, 4, h)
+        local x, y, markerHeight = self:markerPosition(self.marker)
+        gfx.color(Config.COLOR.DECKEDIT.DROP_MARKER)
+        love.graphics.rectangle("fill", x - 2, y, 4, markerHeight)
     end
     gfx.popClip()
 
-    local S = o.scrollbar
+    local scrollbar = options.scrollbar
     local _, thumb = self:scrollbar()
     if thumb then
-        gfx.color(S.color or K.COLOR.DECKEDIT.SCROLLBAR)
-        love.graphics.rectangle("fill", thumb.x, thumb.y, thumb.w, thumb.h, S.radius or 0, S.radius or 0)
+        gfx.color(scrollbar.color or Config.COLOR.DECKEDIT.SCROLLBAR)
+        love.graphics.rectangle("fill", thumb.x, thumb.y, thumb.w, thumb.h, scrollbar.radius or 0, scrollbar.radius or 0)
     end
 end
 
