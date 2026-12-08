@@ -13,7 +13,8 @@
 --
 --   Cards and card data
 --     ygo.Card        src/engine/card.lua        A card: card:isMonster(), card:isLink(), card:displayName(),
---                                                card:statLines(), card:isVisibleTo(player) ...
+--                                                card:statLines(), card:isVisibleTo(player) ...; in a duel
+--                                                also card:moveTo(x, y, time), card:setHighlight(kind) ...
 --     ygo.cards       src/engine/db.lua          The card databases: cards.getCard(code), cards.getName(code),
 --                                                cards.searchByName(text, limit, includeText)
 --     ygo.text        src/engine/text.lua        Card / system strings: text.describe(desc), text.races(mask) ...
@@ -22,7 +23,10 @@
 --   Running a duel
 --     ygo.Match       src/game/match.lua         A whole duel: Match.new({ decks = { deckA, deckB } }), match:start(),
 --                                                match.request (what the core is asking), match:respond(bytes),
---                                                match.snapshot (the field), match.log
+--                                                match.snapshot (the field), match.log,
+--                                                match:GetMatchInfo() (live table of the whole duel),
+--                                                match:onChange(fn)
+--     ygo.MatchInfo   src/game/matchinfo.lua     The format of match:GetMatchInfo() (documented at its top)
 --     ygo.Session     src/game/session.lua       What the duel screen plays: Session.hotseat / host / client
 --     ygo.Field       src/engine/field.lua       Field snapshots: snapshot:find(controller, location, sequence),
 --                                                snapshot:cardsIn(player, "mzone"), snapshot:forEachCard(fn)
@@ -46,6 +50,13 @@
 --     ygo.Prompt      src/ui/prompt.lua          Turns a core request into board highlights, menus and dialogs
 --     ygo.gfx         src/ui/gfx.lua             Drawing helpers: fonts, colours, card faces / backs
 --
+--   Hooking into the game (start it with: love . --run myscript.lua)
+--     ygo.onDuelStart(fn)  fn(match, screen) runs whenever a duel screen opens; match:GetMatchInfo() and
+--                          match:onChange(fn) work from there
+--     ygo.onBoardUpdate(fn) fn(match, screen) runs once the screen has placed the cards of a new field state:
+--                          the place to animate cards (card:moveTo, card:setHighlight ...)
+--     ygo.currentMatch()   the Match of the open duel screen, or nil
+--
 -- NAMING
 --   Modules are named after what they are (Constants, Config, Protocol), never single letters.
 --   Players are 0 and 1. A card's place is (controller, location, sequence); location is a Constants.LOCATION value.
@@ -63,6 +74,7 @@ local MODULES = {
     Duel = "src.engine.duel",
     Protocol = "src.engine.protocol",
     Autopilot = "src.game.autopilot",
+    MatchInfo = "src.game.matchinfo",
 
     Constants = "src.engine.constants",
     Config = "src.config",
@@ -167,6 +179,54 @@ function ygo.startMatch(deckA, deckB, opts)
     local match = ygo.Match.new(options)
     match:start()
     return match
+end
+
+----------------------------------------------------------------------------------------------
+-- Hooks into the running game
+----------------------------------------------------------------------------------------------
+
+local duelStartListeners, duelEndListeners, boardListeners = {}, {}, {}
+local openMatch = nil
+
+-- Calls fn(match, screen) whenever a duel screen opens. match is the Match (nil when this game is the client
+-- of a duel hosted elsewhere); screen is the duel scene (src/scenes/duel.lua). The cards are not drawn yet at
+-- this point: animate them from ygo.onBoardUpdate.
+function ygo.onDuelStart(fn)
+    duelStartListeners[#duelStartListeners + 1] = fn
+end
+
+-- Calls fn(match, screen) each time the duel screen has placed the cards of a new field state (the first
+-- frame of a duel, and after every change). Card sprites exist then, and the board's own moves have started,
+-- so card:moveTo, card:scaleTo, card:setHighlight ... take effect on top of them.
+function ygo.onBoardUpdate(fn)
+    boardListeners[#boardListeners + 1] = fn
+end
+
+-- Calls fn(match, screen) when a duel screen closes (back to the menu).
+function ygo.onDuelEnd(fn)
+    duelEndListeners[#duelEndListeners + 1] = fn
+end
+
+-- The Match of the open duel screen, or nil (no duel open, or the duel runs on another computer).
+function ygo.currentMatch()
+    return openMatch
+end
+
+-- Called by the duel screen when it opens. match: its Match or nil; screen: the scene.
+function ygo.duelStarted(match, screen)
+    openMatch = match
+    for _, fn in ipairs(duelStartListeners) do fn(match, screen) end
+end
+
+-- Called by the duel screen after it placed the cards of a new field state. match: its Match or nil; screen: the scene.
+function ygo.boardUpdated(match, screen)
+    for _, fn in ipairs(boardListeners) do fn(match, screen) end
+end
+
+-- Called by the duel screen when it closes. match: its Match or nil; screen: the scene.
+function ygo.duelEnded(match, screen)
+    for _, fn in ipairs(duelEndListeners) do fn(match, screen) end
+    if openMatch == match then openMatch = nil end
 end
 
 return ygo

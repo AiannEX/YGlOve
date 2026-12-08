@@ -5,6 +5,9 @@
 --   * cards in a duel     Field snapshots hold Cards with live state (controller, location, sequence,
 --                         position, current attack / defense, ...) and `info`, the database Card
 --   * deck contents       the deck editor keeps Cards in its Main / Extra / Side lists
+-- In a local or hosted duel a Card follows its physical card for the whole duel (see src/game/cardtracker.lua),
+-- and while the duel screen shows it (in a hand or on the field) it can be animated from a script:
+--   card:moveTo(960, 540, 0.4)   card:setHighlight("target")   card:returnToPlace()   (see "On screen" below)
 -- A Card is still a table with plain fields (code, name, type, attack, ...), so `card.code` etc. keep
 -- working and Cards can be built from decoded network data with Card.wrap(). The methods only add
 -- behaviour: type checks, text for the info panels, and visibility rules for hidden information.
@@ -219,6 +222,12 @@ function Card:isVisibleTo(viewer)
     return not Card.isFaceDown(self)
 end
 
+-- The database Card of the code this card had when the duel first saw it (before any name change).
+-- Falls back to the current code for cards that are not tracked by a duel.
+function Card:originalInfo()
+    return Card.fromCode(self.originalCode or self.code)
+end
+
 -- A plain, serializable copy for `viewer`'s client: the same card, or for a card the viewer may not see,
 -- a stand-in without its identity (code = 0, hidden = true).
 function Card:censoredFor(viewer)
@@ -233,6 +242,73 @@ function Card:censoredFor(viewer)
         if key ~= "info" then copy[key] = value end
     end
     return copy
+end
+
+----------------------------------------------------------------------------------------------
+-- On screen: animating a duel card from a script
+----------------------------------------------------------------------------------------------
+-- The duel screen's Board draws every card in a hand or on the field as a Sprite (src/ui/sprite.lua) and
+-- links it to its Card here. These methods do nothing (and return nil) while the card has no sprite: before
+-- the screen first draws, when no duel screen is open, or for cards in the Deck, GY, banishment or Extra Deck.
+-- Positions are stage pixels (the 1920x1080 canvas); x, y is the card's centre.
+-- The board keeps a card where a script moved it until the card changes place in the duel or
+-- card:returnToPlace() is called; turning a card over lasts until the field next changes.
+
+local spriteOf = setmetatable({}, { __mode = "k" })
+local highlightOf = setmetatable({}, { __mode = "k" })
+
+-- Links a card to the sprite that shows it (nil to unlink). Called by src/ui/board.lua.
+function Card.attachSprite(card, sprite)
+    spriteOf[card] = sprite
+end
+
+-- The Sprite that shows this card on the duel screen, or nil.
+function Card:sprite()
+    return spriteOf[self]
+end
+
+-- True while the duel screen shows this card with a sprite (hand or field).
+function Card:isOnScreen()
+    return spriteOf[self] ~= nil
+end
+
+-- Sprite methods a card passes on to its sprite: card name = sprite method name. See src/ui/sprite.lua for
+-- their arguments: animate(props, duration, opts), animateSteps(steps, opts) (= sprite:sequence), moveTo(x, y, duration, opts),
+-- rotateTo(radians, duration, opts), fadeTo(alpha, duration, opts), scaleTo(factor, duration, opts),
+-- resizeTo(width, height, duration, opts), flipTo(faceDown, duration, opts), snap(props), stopAnimation(),
+-- finishAnimation(), isAnimating(), screenBounds() -> { x, y, w, h }.
+local SPRITE_METHODS = {
+    animate = "animate", animateSteps = "sequence", moveTo = "moveTo", rotateTo = "rotateTo", fadeTo = "fadeTo",
+    scaleTo = "scaleTo", resizeTo = "resizeTo", flipTo = "flipTo", snap = "snap", stopAnimation = "stop",
+    finishAnimation = "finish", isAnimating = "isAnimating", screenBounds = "bounds",
+}
+for cardMethod, spriteMethod in pairs(SPRITE_METHODS) do
+    -- Runs the sprite method on this card's sprite; does nothing without a sprite.
+    Card[cardMethod] = function(self, ...)
+        local sprite = spriteOf[self]
+        if sprite then return sprite[spriteMethod](sprite, ...) end
+    end
+end
+
+-- Sends the card back to its place on the board (after a script moved, turned or scaled it).
+-- duration: seconds (default: the board's usual move time).
+function Card:returnToPlace(duration)
+    local sprite = spriteOf[self]
+    local goal = sprite and sprite.goal -- where the board last placed it
+    if not goal then return end
+    return sprite:animate({ x = goal.x, y = goal.y, w = goal.w, h = goal.h, rot = goal.rot, lift = goal.lift, scale = 1, alpha = 1 },
+        duration or require("src.config").BOARD.MOVE_TIME)
+end
+
+-- Draws a highlight frame around the card until it is cleared, whatever the current prompt highlights.
+-- kind: "selectable", "selected", "target", or nil to go back to the prompt's highlight.
+function Card:setHighlight(kind)
+    highlightOf[self] = kind
+end
+
+-- The highlight a script set on a card, or nil. Used by src/ui/board.lua.
+function Card.highlightOf(card)
+    return highlightOf[card]
 end
 
 return Card

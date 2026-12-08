@@ -13,6 +13,8 @@ print("FFI module:", ffi)
 --   love . --nettest [steps]    host + client duel over loopback TCP (autopilots), checks hidden info
 --   love . --netshot [steps]    screenshot of the client's screen during a loopback network duel
 --   love . --script <file>      run a Lua script (e.g. scripts/example.lua) with the scripting API (src/yglove.lua)
+--   love . --run <file>         run a Lua script, then start the game as usual (the script can hook into duels
+--                               with ygo.onDuelStart, e.g. scripts/highlight.lua)
 
 -- A fused .exe only sees its own contents; expose the folder holding the .exe (decks/, assets/, ...).
 -- It is appended after the game's own files, so the packaged code always wins.
@@ -68,6 +70,9 @@ function love.load(args)
             chunk(ygo)
             love.event.quit()
             return
+        elseif argument == "--run" then
+            local chunk = assert(love.filesystem.load(assert(args[i + 1], "--run needs a file name")))
+            chunk(ygo)
         elseif argument == "--shot" then
             scene = require("src.game.shot")(switch, args[i + 1] or "idle", tonumber(args[i + 2]))
             screenshot = { frames = 0 }

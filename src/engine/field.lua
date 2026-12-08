@@ -62,6 +62,23 @@ function Snapshot:cardsIn(player, zone)
     return out
 end
 
+-- Replaces every card of the snapshot with fn(card) (which must keep its controller / location / sequence)
+-- and rebuilds the lookup index. Match uses it to put its long-lived card objects in place of fresh ones.
+function Snapshot:mapCards(fn)
+    self.index = {}
+    for playerIndex = 0, 1 do
+        local player = self.players[playerIndex]
+        for _, zone in ipairs(ZONES) do
+            local slots = player[zone[1]]
+            for slot, card in pairs(slots) do
+                local replacement = fn(card)
+                slots[slot] = replacement
+                self.index[key(replacement.controller, replacement.location, replacement.sequence)] = replacement
+            end
+        end
+    end
+end
+
 -- Reads the whole duel state from the core into a Snapshot (players, cards by zone, chain). duel: the engine duel handle.
 function Field.snapshot(duel)
     local snap = setmetatable({ players = {}, index = {}, chain = {} }, Snapshot)

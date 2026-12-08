@@ -4,12 +4,18 @@
 --   match:start()
 --   match.request   -- what the core is asking for (decoded, see protocol.lua), nil when over
 --   match:respond(protocol.command(0, 3))
+--   match:GetMatchInfo()   -- the whole duel as readable values, refreshed in place (see src/game/matchinfo.lua)
+--   match:onChange(function(match) ... end)   -- called after every step of the duel
+-- The Cards in match.snapshot are long-lived (see src/game/cardtracker.lua): the same Card object follows a
+-- physical card through the whole duel, so scripts can keep references to it.
 local Duel = require("src.engine.duel")
 local db = require("src.engine.db")
 local Field = require("src.engine.field")
 local Protocol = require("src.engine.protocol")
 local Constants = require("src.engine.constants")
 local text = require("src.engine.text")
+local CardTracker = require("src.game.cardtracker")
+local MatchInfo = require("src.game.matchinfo")
 
 local Match = {}
 Match.__index = Match
@@ -38,6 +44,7 @@ function Match.new(opts)
     self.log = {}
     self.turn = 0
     self.turnPlayer = 0
+    self.firstPlayer = nil  -- the player who took the first turn
     self.phase = nil
     self.finished = false
     self.winner = nil
@@ -48,6 +55,9 @@ function Match.new(opts)
     self.hint = nil
     self.version = 0        -- bumped whenever the visible state changes (see the Session interface)
     self.localPlayer = nil  -- nil: one screen plays both seats (hotseat)
+    self.tracker = CardTracker.new()
+    self.info = MatchInfo.new()
+    self.listeners = {}
     for player = 0, 1 do
         local deck = opts.decks[player + 1]
         self.duel:addDeck(player, deck.main, deck.extra, opts.shuffle ~= false)
@@ -81,6 +91,7 @@ local function describe(self, event)
     if name == "MSG_NEW_TURN" then
         self.turn = self.turn + 1
         self.turnPlayer = event.player
+        if self.firstPlayer == nil then self.firstPlayer = event.player end
         return ("-- Turn %d: %s --"):format(self.turn, playerName(event.player))
     elseif name == "MSG_NEW_PHASE" then
         self.phase = event.phase
@@ -156,6 +167,7 @@ local function ingest(self, messages)
             end
         else
             local event = Protocol.decodeEvent(message)
+            self.tracker:observe(event)
             local line = describe(self, event)
             if line then self:addLog(line) end
         end
@@ -170,6 +182,7 @@ function Match:advance()
     self.lastMessages = messages
     local pending = ingest(self, messages)
     self.snapshot = Field.snapshot(self.duel)
+    self.tracker:adopt(self.snapshot)
 
     if pending then
         pending.hint = self.hint
@@ -179,7 +192,7 @@ function Match:advance()
     if status == Constants.DUEL_STATUS.END or self.winner ~= nil then
         self.finished = true
         self.request = nil
-        return
+        return self:changed()
     end
 
     -- Chain windows with nothing to chain are answered silently, like the official client does.
@@ -189,6 +202,7 @@ function Match:advance()
         self.duel:setResponse(Protocol.integer(-1))
         return self:advance()
     end
+    self:changed()
 end
 
 -- Sends a response (bytes built with protocol.lua) and advances.
@@ -201,9 +215,42 @@ function Match:respond(bytes)
     if self.retried and not self.request and not self.finished then
         self.request = previous
         self.notice = "That selection is not valid."
+        self:changed()
         return false
     end
     return true
+end
+
+----------------------------------------------------------------------------------------------
+-- Scripting
+----------------------------------------------------------------------------------------------
+
+-- Refreshes the match info table and tells the onChange listeners that the duel moved on.
+function Match:changed()
+    MatchInfo.update(self.info, self)
+    for _, listener in ipairs(self.listeners) do listener(self) end
+end
+
+-- The match info table (see src/game/matchinfo.lua). It is always the same table: the match updates it in
+-- place after every step, so a script can keep the reference.
+function Match:GetMatchInfo()
+    return self.info
+end
+
+-- The match info entry of one of the match's Cards (the table that also sits in its zone's Cards list), or nil.
+function Match:cardInfo(card)
+    return MatchInfo.entryOf(self.info, card)
+end
+
+-- Calls listener(match) after every step of the duel (a response, a new request, the end of the duel).
+-- Returns a function that removes the listener again.
+function Match:onChange(listener)
+    self.listeners[#self.listeners + 1] = listener
+    return function()
+        for i, registered in ipairs(self.listeners) do
+            if registered == listener then table.remove(self.listeners, i) return end
+        end
+    end
 end
 
 return Match

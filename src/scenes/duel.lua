@@ -16,6 +16,8 @@ local Label = require("src.ui.widgets.label")
 local Button = require("src.ui.widgets.button")
 local CardView = require("src.ui.widgets.cardview")
 local BoardView = require("src.ui.widgets.boardview")
+local Match = require("src.game.match")
+local ygo = require("src.yglove")
 
 local DuelScene = {}
 DuelScene.__index = DuelScene
@@ -47,6 +49,9 @@ function DuelScene.new(switch, session)
 
     self:buildScreen()
     self:refreshPrompt()
+    -- scripts hooked in with ygo.onDuelStart get the Match behind the screen (none for a client of a remote duel)
+    self.match = session.match or (getmetatable(session) == Match and session) or nil
+    ygo.duelStarted(self.match, self)
     return self
 end
 
@@ -140,6 +145,7 @@ function DuelScene:destroy()
     if self.curtainWidget then self.curtainWidget:destroy() self.curtainWidget = nil end
     if self.debugPanel then self.debugPanel:destroy() self.debugPanel = nil end
     if self.stage then self.stage:destroy() self.stage = nil end
+    ygo.duelEnded(self.match, self)
     self.session:destroy()
 end
 
@@ -170,6 +176,11 @@ function DuelScene:update(dt)
     if modal and modal ~= (self.prompt and self.prompt.modal) then modal:update() end
     self:updateHud(modal)
     self:updateOverlays()
+    -- the board placed the cards of a new field state on the last frame: their sprites exist now
+    if self.board.snapshot ~= self.shownSnapshot then
+        self.shownSnapshot = self.board.snapshot
+        ygo.boardUpdated(self.match, self)
+    end
 end
 
 -- Turns the "ask me about chains" setting on or off. enabled: boolean.

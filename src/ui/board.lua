@@ -6,6 +6,8 @@
 -- Whenever a new snapshot arrives the board matches its cards to the previous sprites, so cards
 -- slide, turn over and rotate to their new place; new cards fly in and vanished ones fly out.
 -- Hit targets always use the final (logical) rectangles, so clicking never depends on animation.
+-- Each sprite is linked to its Card (Card.attachSprite), so scripts can animate a card through the Card itself;
+-- a highlight a script set with card:setHighlight wins over the prompt's.
 -- All layout numbers live in src/config.lua (Config.BOARD, Constants.ZONE).
 local bit = require("bit")
 local Constants = require("src.engine.constants")
@@ -13,6 +15,7 @@ local Config = require("src.config")
 local gfx = require("src.ui.gfx")
 local Field = require("src.engine.field")
 local Sprite = require("src.ui.sprite")
+local Card = require("src.engine.card")
 
 local Board = {}
 Board.__index = Board
@@ -224,7 +227,7 @@ function Board:layout(snapshot, viewer, cardState)
         local rotated = card:isDefense()
         local entry = {
             card = card, visible = visible, down = card:isFaceDown(), code = visible and card.code or 0,
-            rotated = rotated, state = cardState(card), hand = extra and extra.hand or false,
+            rotated = rotated, state = Card.highlightOf(card) or cardState(card), hand = extra and extra.hand or false,
         }
         local cx, cy = rect.x + rect.w / 2, rect.y + rect.h / 2
         entry.goal = {
@@ -368,11 +371,20 @@ function Board:reconcile(entries, snapshot, viewer)
         syncFace(sprite, entry)
     end
 
+    -- 0: the very same Card object (a local duel keeps one Card per physical card, see src/game/cardtracker.lua)
+    local previous = self.spriteOf
+    local inOld = {}
+    for _, sprite in ipairs(old) do inOld[sprite] = true end
+    for _, entry in ipairs(entries) do
+        local sprite = previous[entry.card]
+        if sprite and inOld[sprite] and not claimed[sprite] then claim(entry, sprite) end
+    end
+
     -- 1: same slot, same card
     for _, entry in ipairs(entries) do
         local card = entry.card
         local sprite = bySlot[slotKey(card.controller, card.location, card.sequence)]
-        if sprite and not claimed[sprite] and sprite.cardCode == entry.code then claim(entry, sprite) end
+        if not entry.sprite and sprite and not claimed[sprite] and sprite.cardCode == entry.code then claim(entry, sprite) end
     end
 
     -- 2/3: the same card (or a hidden one) somewhere else; the closest old sprite wins
@@ -428,6 +440,10 @@ function Board:reconcile(entries, snapshot, viewer)
         if not claimed[sprite] then self:retire(sprite, oldSnapshot, snapshot, viewer) end
     end
 
+    for card in pairs(previous) do
+        if not byCard[card] then Card.attachSprite(card, nil) end
+    end
+    for card, sprite in pairs(byCard) do Card.attachSprite(card, sprite) end
     self.sprites, self.spriteOf = sprites, byCard
     self.snapshot, self.viewer = snapshot, viewer
 end

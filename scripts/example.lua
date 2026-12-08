@@ -31,15 +31,34 @@ for _ = 1, 40 do
     match:respond(pilot:respond(request))
 end
 
--- 3. Read the field --------------------------------------------------------------------------
-local snapshot = match.snapshot
-for player = 0, 1 do
-    local monsters = {}
-    for _, card in ipairs(snapshot:cardsIn(player, "mzone")) do
-        monsters[#monsters + 1] = card.info and card.info.name or "?"
+-- 3. Read the duel through the match info table ----------------------------------------------
+-- GetMatchInfo returns the same table every time; the match keeps it up to date as the duel goes on.
+local info = match:GetMatchInfo()
+print(("turn %d, %s's turn, waiting for %s"):format(info.TurnCount, info.PlayingPlayer, tostring(info.ActivePlayer)))
+for _, playerName in ipairs({ "Player1", "Player2" }) do
+    local player = info[playerName]
+    print(("%s: %d LP, %d in hand, %d in the Deck, %d in the GY"):format(playerName, player.LP, #player.Hand.Cards,
+        #player.Main.Cards, #player.Graveyard.Cards))
+    for _, entry in ipairs(player.Field.Cards) do
+        local kind = entry.Type[1] .. " [" .. table.concat(entry.Type[2], "/") .. "]"
+        local stats = entry.ATK and (" ATK %s/DEF %s"):format(tostring(entry.ATK), tostring(entry.DEF)) or ""
+        print(("  %-5s %s, %s%s%s"):format(entry.Location[3][1], entry.Name, kind, stats, entry.FaceUp and "" or " (face-down)"))
     end
-    print(("player %d: %d LP, monsters: %s"):format(player + 1, snapshot.players[player].lp,
-        #monsters > 0 and table.concat(monsters, ", ") or "none"))
 end
-print("cards in player 1's GY:", #snapshot:cardsIn(0, "grave"), "(location " .. LOCATION.GRAVE .. ")")
+
+-- A card's Object is the same Card for the whole duel: follow the first card of Player1's hand
+local followed = info.Player1.Hand.Cards[1]
+if followed then
+    local card = followed.Object
+    print(("following %s, now at %s %s"):format(followed.Name, followed.Location[2], followed.Location[3][1]))
+    for _ = 1, 40 do
+        if not match.request or match.finished then break end
+        match:respond(pilot:respond(match.request))
+    end
+    local entry = match:cardInfo(card) -- the entry stays the same table too (followed == entry)
+    print(("after 40 more steps it is at %s %s (location constant %d)"):format(entry.Location[2], entry.Location[3][1],
+        card.location))
+end
+print("cards in the GY of the player with core number 0:", #match.snapshot:cardsIn(0, "grave"), "(location "
+    .. LOCATION.GRAVE .. ")")
 match:destroy()
