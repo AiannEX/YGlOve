@@ -21,20 +21,26 @@ end
 
 local engine = require("src.engine.core")
 local text = require("src.engine.text")
-local anim = require("src.ui.anim")
+local flux = require("lib.flux")
 local K = require("src.engine.luaconstants")
+local UI = require("src.ui.ui")
 
 local scene
 local screenshot
 
+-- Replaces the current scene. name: file name in src/scenes (without .lua); ...: arguments for that scene's `new`
+-- after the switch function. Returns the new scene.
 local function switch(name, ...)
     if scene and scene.destroy then scene:destroy() end
     scene = require("src.scenes." .. name).new(switch, ...)
     return scene
 end
 
+-- LÖVE start-up: sets up FlexLove, the card engine and card texts, runs a developer tool when a command-line flag asks
+-- for one, otherwise shows the menu. args: command-line arguments.
 function love.load(args)
     love.keyboard.setKeyRepeat(true)
+    UI.init()
     local cdbCount = engine.init()
     text.load()
     print(("ocgcore %s, %d card database(s) loaded"):format(engine.version(), cdbCount))
@@ -67,8 +73,10 @@ function love.load(args)
     switch("menu")
 end
 
+-- Called every frame. dt: seconds since the last frame. Advances tweens, FlexLove (mouse, hover, clicks) and the scene.
 function love.update(dt)
-    anim.update(dt)
+    flux.update(dt)
+    UI.update(dt)
     if scene and scene.update then scene:update(dt) end
     if not screenshot then return end
     screenshot.frames = screenshot.frames + 1
@@ -79,15 +87,33 @@ function love.update(dt)
     end
 end
 
-function love.draw() if scene then scene:draw() end end
+-- Lets the scene paint things above all widgets (e.g. the dragged card of the deck editor).
+local function drawSceneOverlay()
+    if scene and scene.drawOverlay then scene:drawOverlay() end
+end
 
-function love.mousemoved(x, y) if scene and scene.mousemoved then scene:mousemoved(x, y) end end
-function love.mousepressed(x, y, b) if scene and scene.mousepressed then scene:mousepressed(x, y, b) end end
-function love.mousereleased(x, y, b) if scene and scene.mousereleased then scene:mousereleased(x, y, b) end end
-function love.wheelmoved(dx, dy) if scene and scene.wheelmoved then scene:wheelmoved(dx, dy) end end
-function love.keypressed(key) if scene and scene.keypressed then scene:keypressed(key) end end
-function love.textinput(t) if scene and scene.textinput then scene:textinput(t) end end
+-- Draws the current scene: every widget is a FlexLove element, so FlexLove does the painting.
+function love.draw() UI.draw(nil, drawSceneOverlay) end
 
+-- Mouse wheel. dx, dy: wheel movement. FlexLove gets it first (scrollable elements), then the scene.
+function love.wheelmoved(dx, dy)
+    UI.wheelmoved(dx, dy)
+    if scene and scene.wheelmoved then scene:wheelmoved(dx, dy) end
+end
+
+-- Key press. key, scancode, isrepeat: as LÖVE gives them. Text fields get it first (editing keys), then the scene.
+function love.keypressed(key, scancode, isrepeat)
+    UI.keypressed(key, scancode, isrepeat)
+    if scene and scene.keypressed then scene:keypressed(key) end
+end
+
+-- Typed text. t: the characters. Goes to the focused text field.
+function love.textinput(t)
+    UI.textinput(t)
+    if scene and scene.textinput then scene:textinput(t) end
+end
+
+-- Called when the window closes: lets the scene close its connections.
 function love.quit()
     if scene and scene.destroy then scene:destroy() end
 end

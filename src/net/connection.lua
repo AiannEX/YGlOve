@@ -10,6 +10,7 @@ local MAX_FRAME = 8 * 1024 * 1024
 local PING_INTERVAL = 5
 local TIMEOUT = 30
 
+-- Wraps a connected TCP socket into a Connection (non-blocking, with input/output buffers). sock: LuaSocket TCP socket.
 local function wrap(sock)
     sock:settimeout(0)
     sock:setoption("tcp-nodelay", true)
@@ -51,12 +52,14 @@ function Connection:connected()
     return false
 end
 
+-- Closes the connection because of an error. reason: text shown to the player.
 function Connection:fail(reason)
     if self.closed then return end
     self.closed, self.error = true, reason
     self.socket:close()
 end
 
+-- Closes the connection normally after sending what is still queued.
 function Connection:close()
     if not self.closed then
         self:flush()
@@ -65,6 +68,7 @@ function Connection:close()
     end
 end
 
+-- Sends as much of the queued output as the socket accepts right now.
 function Connection:flush()
     if self.closed or self.pending or #self.outbuf == 0 then return end
     local sent, err, partial = self.socket:send(self.outbuf)
@@ -169,6 +173,7 @@ function Server:accept()
     if client then return Connection.accepted(client) end
 end
 
+-- Stops listening for new connections.
 function Server:close() self.socket:close() end
 
 -- Addresses other players can use to reach this machine, best first. The first entry is the
@@ -176,6 +181,7 @@ function Server:close() self.socket:close() end
 -- socket, which sends nothing); the rest are the other adapters (VPNs, virtual machines, ...).
 function Connection.localAddresses()
     local found, seen = {}, {}
+    -- Remembers an address if it is a usable one for other players (not loopback or link-local). ip: dotted address or nil.
     local function add(ip)
         if ip and not seen[ip] and ip ~= "0.0.0.0" and not ip:match("^127%.") and not ip:match("^169%.254%.") then
             seen[ip] = true
@@ -190,6 +196,7 @@ function Connection.localAddresses()
         if #found > 0 then break end
     end
 
+    -- Looks up this machine's addresses through DNS. Returns the lookup results.
     local ok, _, resolved = pcall(function() return socket.dns.toip(socket.dns.gethostname()) end)
     if ok and type(resolved) == "table" then
         for _, ip in ipairs(resolved.ip or {}) do add(ip) end

@@ -892,8 +892,16 @@ function flexlove.draw(gameDrawFunc, postDrawFunc)
     love.graphics.draw(gameCanvas, 0, 0)
   end
 
+  -- YGlOve patch: stable ordering (table.sort is not stable); equal z keeps creation order.
+  local topOrder = {}
+  for i, element in ipairs(flexlove.topElements) do
+    topOrder[element] = i
+  end
   table.sort(flexlove.topElements, function(a, b)
-    return a.z < b.z
+    if a.z ~= b.z then
+      return a.z < b.z
+    end
+    return topOrder[a] < topOrder[b]
   end)
 
   local function hasBackdropBlur(element)

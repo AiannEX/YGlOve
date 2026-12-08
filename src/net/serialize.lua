@@ -5,6 +5,7 @@ local serialize = {}
 local MAX_DEPTH = 32
 local MAX_ITEMS = 500000
 
+-- Appends the text form of a value to `out`. value: nil/boolean/number/string/table; out: array of string pieces; depth: current table nesting.
 local function encode(value, out, depth)
     local t = type(value)
     if t == "nil" then
@@ -33,12 +34,14 @@ local function encode(value, out, depth)
     end
 end
 
+-- Converts a Lua value (nested tables of plain values) into a string for the network. value: the value to send.
 function serialize.encode(value)
     local out = {}
     encode(value, out, 0)
     return table.concat(out)
 end
 
+-- Reads one value from text. s: the text; pos: where to start; depth: current nesting; budget: how many more values may be read. Returns value, next position.
 local function decode(s, pos, depth, budget)
     if depth > MAX_DEPTH then error("table nesting too deep", 0) end
     local tag = s:sub(pos, pos)

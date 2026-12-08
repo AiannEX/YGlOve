@@ -910,6 +910,42 @@ function Renderer:_drawTextBody(element, displayText, isPlaceholder)
   end
 end
 
+--- YGlOve patch: where single-line text starts inside the content box, honouring textAlign. The caret, the
+--- selection and the empty-field caret used to assume left/top alignment, which put them beside centred text.
+---@param element table Element being drawn
+---@param textWidth number Width of the text the offset is for (0 for an empty field)
+---@param textHeight number Line height of the font
+---@param areaWidth number Content box width
+---@param areaHeight number Content box height
+---@return number dx, number dy Offsets from the content box's top-left corner
+function Renderer:_singleLineOffset(element, textWidth, textHeight, areaWidth, areaHeight)
+  local hAlign = element.textAlignHorizontal or element.textAlign or self._TextAlign.START
+  local vAlign = element.textAlignVertical or self._TextAlignVertical.START
+  local dx, dy = 0, 0
+  if hAlign == self._TextAlign.CENTER then
+    dx = (areaWidth - textWidth) / 2
+  elseif hAlign == self._TextAlign.END then
+    dx = areaWidth - textWidth - 10
+  end
+  if vAlign == self._TextAlignVertical.CENTER then
+    dy = (areaHeight - textHeight) / 2
+  elseif vAlign == self._TextAlignVertical.END then
+    dy = areaHeight - textHeight
+  end
+  return dx, dy
+end
+
+--- YGlOve patch: width of the whole text of an editable element in the current font (masked when password mode is on).
+---@param element table Element being drawn
+---@return number
+function Renderer:_editableTextWidth(element)
+  local text = element._textEditor and element._textEditor:getText() or ""
+  if element._textEditor and element._textEditor.passwordMode and text ~= "" then
+    text = string.rep("•", UTF8.len(text))
+  end
+  return love.graphics.getFont():getWidth(text)
+end
+
 --- Draw the caret for a focused editable element with visible text
 ---@param element table Reference to the parent Element instance
 ---@param contentX number Content box X
@@ -927,6 +963,11 @@ function Renderer:_drawTextCursor(element, contentX, contentY, textAreaWidth, te
   local cursorRelX, cursorRelY = element._textEditor:_getCursorScreenPosition(element)
   local cursorX = contentX + cursorRelX
   local cursorY = contentY + cursorRelY
+  if not element.multiline then
+    -- YGlOve patch: follow the text's alignment
+    local dx, dy = self:_singleLineOffset(element, self:_editableTextWidth(element), textHeight, textAreaWidth, textAreaHeight)
+    cursorX, cursorY = cursorX + dx, cursorY + dy
+  end
 
   -- Apply scroll offset for single-line inputs
   if not element.multiline and element._textEditor._textScrollX then
@@ -973,9 +1014,15 @@ function Renderer:_drawTextSelection(element, contentX, contentY, textAreaWidth,
 
     -- Draw selection background rectangles
     love.graphics.setColor(selectionWithOpacity:toRGBA())
+    local alignX, alignY = 0, 0
+    if not element.multiline then
+      -- YGlOve patch: follow the text's alignment
+      alignX, alignY = self:_singleLineOffset(element, self:_editableTextWidth(element),
+        love.graphics.getFont():getHeight(), textAreaWidth, textAreaHeight)
+    end
     for _, rect in ipairs(selectionRects) do
-      local rectX = contentX + rect.x
-      local rectY = contentY + rect.y
+      local rectX = contentX + rect.x + alignX
+      local rectY = contentY + rect.y + alignY
       if not element.multiline and element._textEditor._textScrollX then
         rectX = rectX - element._textEditor._textScrollX
       end
@@ -1033,6 +1080,27 @@ function Renderer:_drawSingleLineText(
   hAlign,
   vAlign
 )
+  -- YGlOve patch: text with line breaks ("Remove\nSelected") is drawn with printf so every line follows the
+  -- horizontal alignment, and the block (not just one line) is centred vertically.
+  local lineBreaks = select(2, displayText:gsub("\n", ""))
+  if lineBreaks > 0 and not (element.editable and not element.multiline) then
+    local blockHeight = textHeight * (lineBreaks + 1)
+    local py = contentY
+    if vAlign == self._TextAlignVertical.CENTER then
+      py = contentY + (textAreaHeight - blockHeight) / 2
+    elseif vAlign == self._TextAlignVertical.END then
+      py = contentY + textAreaHeight - blockHeight
+    end
+    local align = "left"
+    if hAlign == self._TextAlign.CENTER then
+      align = "center"
+    elseif hAlign == self._TextAlign.END then
+      align = "right"
+    end
+    love.graphics.printf(displayText, contentX, py, textAreaWidth, align)
+    return
+  end
+
   -- Horizontal alignment
   local tx
   if hAlign == self._TextAlign.START then
@@ -1090,7 +1158,12 @@ function Renderer:_drawEmptyCursor(element)
   local textHeight = font:getHeight()
 
   -- Calculate text area position
-  local contentX, contentY = self:_resolveTextArea(element)
+  local contentX, contentY, areaWidth, areaHeight = self:_resolveTextArea(element)
+  if not element.multiline then
+    -- YGlOve patch: an empty field's caret sits where the text would start (centred fields: the middle)
+    local dx, dy = self:_singleLineOffset(element, 0, textHeight, areaWidth, areaHeight)
+    contentX, contentY = contentX + dx, contentY + dy
+  end
 
   -- Draw cursor
   local cursorColor = element.cursorColor or element.textColor

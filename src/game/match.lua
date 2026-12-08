@@ -16,13 +16,16 @@ Match.__index = Match
 
 local L = C.LOCATION
 
+-- Display name of a player. player: 0|1.
 local function playerName(player) return "Player " .. (player + 1) end
 
+-- Display name of a card for the log. code: card code (0/nil = unknown card).
 local function cardName(code)
     if not code or code == 0 then return "a card" end
     return db.getName(code) or ("#" .. code)
 end
 
+-- Name of a location for the log. loc: location constant.
 local function zoneName(loc)
     return text.locationNames[loc] or "?"
 end
@@ -52,16 +55,19 @@ function Match.new(opts)
     return self
 end
 
+-- Adds a line to the duel log (and tells the onLog callback). line: text.
 function Match:addLog(line)
     self.log[#self.log + 1] = line
     if self.onLog then self.onLog(line) end
 end
 
+-- Starts the duel and plays on until the first request.
 function Match:start()
     self.duel:start()
     self:advance()
 end
 
+-- Frees the duel.
 function Match:destroy()
     self.duel:destroy()
 end
@@ -69,6 +75,7 @@ end
 -- Part of the Session interface (see src/game/session.lua); a local match has nothing to poll.
 function Match:update() end
 
+-- Turns one core message into log lines and state changes (turn, phase, life points ...). self: the match; e: decoded message with .name.
 local function describe(self, e)
     local name = e.name
     if name == "MSG_NEW_TURN" then
@@ -136,6 +143,7 @@ local function describe(self, e)
     return nil
 end
 
+-- Processes the messages the core produced: updates the log/state and keeps the first request that needs an answer. self: the match; messages: list of raw messages.
 local function ingest(self, messages)
     local pending
     for _, message in ipairs(messages) do

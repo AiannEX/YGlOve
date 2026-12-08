@@ -2720,14 +2720,21 @@ end
 --- — this is structural hierarchy rendering shared by every element.
 function Element:_drawChildren(backdropCanvas)
   local sortedChildren = {}
-  for _, child in ipairs(self.children) do
+  -- YGlOve patch: table.sort is not stable, so siblings with the same z were drawn in an arbitrary order.
+  -- Ties now keep creation order (later siblings draw on top).
+  local creationOrder = {}
+  for i, child in ipairs(self.children) do
     table.insert(sortedChildren, child)
+    creationOrder[child] = i
   end
   if #sortedChildren == 0 then
     return
   end
   table.sort(sortedChildren, function(a, b)
-    return a.z < b.z
+    if a.z ~= b.z then
+      return a.z < b.z
+    end
+    return creationOrder[a] < creationOrder[b]
   end)
 
   local borderBoxWidth = self._borderBoxWidth or (self.width + self.padding.left + self.padding.right)

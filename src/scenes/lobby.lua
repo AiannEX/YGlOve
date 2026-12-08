@@ -1,29 +1,54 @@
 -- Waiting room for network duels: hosting (waiting for a player) or joining (connecting).
 local Lobby = require("src.net.lobby")
-local gfx = require("src.ui.gfx")
+local UI = require("src.ui.ui")
 local K = require("src.engine.luaconstants")
+local Label = require("src.ui.widgets.label")
+local Button = require("src.ui.widgets.button")
 
 local Scene = {}
 Scene.__index = Scene
 
--- mode: "host" | "join"; address is ignored when hosting.
+-- Builds the screen and starts hosting/joining. switch: scene switcher; mode: "host" | "join"; deck: the player's
+-- deck; address: host address to join (ignored when hosting); port: TCP port.
 function Scene.new(switch, mode, deck, address, port)
-    local self = setmetatable({ switch = switch, mode = mode, mx = 0, my = 0 }, Scene)
+    local self = setmetatable({ switch = switch, mode = mode }, Scene)
     if mode == "host" then
         self.lobby = Lobby.host(port, deck)
     else
         self.lobby = Lobby.join(address, port, deck)
     end
     self.port = port
+
+    local S = K.LOBBY
+    local textX, textW = S.TEXT_MARGIN, UI.W - S.TEXT_MARGIN * 2
+    self.stage = UI.newStage("lobby", K.COLOR.BACKGROUND)
+    Label.new({ parent = self.stage, x = 0, y = S.TITLE_Y, w = UI.W, text = mode == "host" and "Hosting" or "Joining",
+        size = S.TITLE_FONT, color = K.COLOR.TITLE, align = "center" })
+    self.status = Label.new({ parent = self.stage, x = textX, y = S.STATUS_Y, w = textW, size = S.STATUS_FONT,
+        color = K.COLOR.TEXT_LIGHT, align = "center", wrap = true, h = 80 })
+    self.address = Label.new({ parent = self.stage, x = textX, y = S.ADDRESS_Y, w = textW, size = S.ADDRESS_FONT,
+        color = K.COLOR.TEXT_DIM, align = "center" })
+    self.others = Label.new({ parent = self.stage, x = textX, y = S.OTHER_ADDRESSES_Y, w = textW,
+        size = S.OTHER_ADDRESSES_FONT, color = K.COLOR.TEXT_MUTED, align = "center" })
+    self.dots = Label.new({ parent = self.stage, x = 0, y = S.DOTS_Y, w = UI.W, size = K.FONT.MD,
+        color = K.COLOR.TEXT_FAINT, align = "center" })
+    self.back = Button.new({ parent = self.stage, x = UI.W / 2 - S.BUTTON_W / 2, y = S.BUTTON_Y, w = S.BUTTON_W,
+        -- Cancel click: closes the lobby and returns to the main menu.
+        h = S.BUTTON_H, label = "Cancel", size = S.BUTTON_FONT, onClick = function() switch("menu") end })
     return self
 end
 
+-- Closes the connection and removes the screen.
 function Scene:destroy()
     if self.session then self.session:destroy() end
     if self.lobby then self.lobby:close() end
+    if self.stage then self.stage:destroy() self.stage = nil end
 end
 
-function Scene:update()
+-- Per-frame: polls the lobby / session and starts the duel when both players are connected.
+-- dt: seconds since the last frame.
+function Scene:update(dt)
+    self:refreshLabels()
     local lobby = self.lobby
     if not lobby then return end
     if self.session then
@@ -50,53 +75,30 @@ function Scene:update()
     end
 end
 
-function Scene:draw()
-    local S = K.LOBBY
-    local lobby = self.lobby
-    local textX, textW = S.TEXT_MARGIN, gfx.W - S.TEXT_MARGIN * 2
-    gfx.beginFrame()
-    gfx.clear()
-    love.graphics.setFont(gfx.font(S.TITLE_FONT))
-    gfx.color(K.COLOR.TITLE)
-    love.graphics.printf(self.mode == "host" and "Hosting" or "Joining", 0, S.TITLE_Y, gfx.W, "center")
-
-    love.graphics.setFont(gfx.font(S.STATUS_FONT))
+-- Copies the lobby state (status text, addresses, animated dots) into the labels.
+function Scene:refreshLabels()
+    local S, lobby = K.LOBBY, self.lobby
     if lobby and lobby.failed then
-        gfx.color(K.COLOR.ERROR)
-        love.graphics.printf(lobby.failed, textX, S.STATUS_Y, textW, "center")
+        self.status:setColor(K.COLOR.ERROR)
+        self.status:setText(lobby.failed)
     elseif lobby then
-        gfx.color(K.COLOR.TEXT_LIGHT)
-        love.graphics.printf(lobby.status or "", textX, S.STATUS_Y, textW, "center")
-        if self.mode == "host" and lobby.address then
-            love.graphics.setFont(gfx.font(S.ADDRESS_FONT))
-            gfx.color(K.COLOR.TEXT_DIM)
-            love.graphics.printf(("Your address: %s   Port: %d"):format(lobby.address, self.port), textX, S.ADDRESS_Y, textW, "center")
-            if #lobby.addresses > 1 then
-                love.graphics.setFont(gfx.font(S.OTHER_ADDRESSES_FONT))
-                gfx.color(K.COLOR.TEXT_MUTED)
-                love.graphics.printf("Other adapters (VPN, virtual machines): " .. table.concat(lobby.addresses, ", ", 2),
-                    textX, S.OTHER_ADDRESSES_Y, textW, "center")
-            end
-        end
-        local dots = string.rep(".", math.floor(love.timer.getTime() * S.DOTS_PER_SECOND) % S.DOTS_MAX)
-        gfx.color(K.COLOR.TEXT_FAINT)
-        love.graphics.printf(dots, 0, S.DOTS_Y, gfx.W, "center")
+        self.status:setColor(K.COLOR.TEXT_LIGHT)
+        self.status:setText(lobby.status or "")
     end
-    self.backRect = gfx.button(lobby and lobby.failed and "Back" or "Cancel", gfx.W / 2 - S.BUTTON_W / 2, S.BUTTON_Y,
-        S.BUTTON_W, S.BUTTON_H, true, self.mx, self.my, S.BUTTON_FONT)
-    gfx.endFrame()
+    if lobby and not lobby.failed and self.mode == "host" and lobby.address then
+        self.address:setText(("Your address: %s   Port: %d"):format(lobby.address, self.port))
+        self.others:setText(#lobby.addresses > 1
+            and ("Other adapters (VPN, virtual machines): " .. table.concat(lobby.addresses, ", ", 2)) or "")
+    else
+        self.address:setText("")
+        self.others:setText("")
+    end
+    self.dots:setText((lobby and not lobby.failed)
+        and string.rep(".", math.floor(love.timer.getTime() * S.DOTS_PER_SECOND) % S.DOTS_MAX) or "")
+    self.back:setLabel(lobby and lobby.failed and "Back" or "Cancel")
 end
 
-function Scene:mousemoved(x, y)
-    self.mx, self.my = gfx.toVirtual(x, y)
-end
-
-function Scene:mousepressed(px, py, button)
-    if button ~= 1 then return end
-    local x, y = gfx.toVirtual(px, py)
-    if self.backRect and gfx.inside(self.backRect, x, y) then self.switch("menu") end
-end
-
+-- Esc cancels. key: LÖVE key name.
 function Scene:keypressed(key)
     if key == "escape" then self.switch("menu") end
 end

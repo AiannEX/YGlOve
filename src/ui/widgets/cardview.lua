@@ -1,0 +1,38 @@
+-- CardView: shows one card (face or back) at a fixed size. Used for the card preview / info panels.
+--   local v = CardView.new({ parent = panel, x = 20, y = 20, w = 300, h = 438 })
+--   v:setCard(code)          -- 0 / nil draws the card back (or nothing when `blank` is set)
+local Widget = require("src.ui.widgets.widget")
+local gfx = require("src.ui.gfx")
+
+local CardView = Widget.subclass()
+
+-- Creates a card view. opts: parent, x, y, w, h, code (card to show), blank (draw nothing when no card),
+-- sleeve (name of the card back to use), z, id.
+function CardView.new(opts)
+    local self = setmetatable({}, CardView)
+    self.code = opts.code
+    self.blank = opts.blank
+    self.sleeve = opts.sleeve
+    self:createElement({
+        id = opts.id, parent = opts.parent, x = opts.x or 0, y = opts.y or 0, width = opts.w, height = opts.h,
+        -- Custom draw hook: FlexLove calls this to paint the card preview.
+        z = opts.z, customDraw = function() self:draw() end,
+    })
+    return self
+end
+
+-- Chooses the card to show. code: card code, or nil/0 for none.
+function CardView:setCard(code) self.code = code end
+
+-- Paints the card (called by FlexLove while drawing the element).
+function CardView:draw()
+    local e = self.element
+    if not e then return end
+    if self.code and self.code ~= 0 then
+        gfx.drawFace(self.code, e.x, e.y, e.width, e.height)
+    elseif not self.blank then
+        gfx.drawBack(e.x, e.y, e.width, e.height, self.sleeve)
+    end
+end
+
+return CardView

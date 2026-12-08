@@ -8,6 +8,7 @@ local Autopilot = require("src.game.autopilot")
 local P = require("src.engine.protocol")
 local db = require("src.engine.db")
 
+-- Entry point of the headless smoke test: plays a duel with the auto pilot. steps: max loop iterations (default 300), deckPath: optional deck file.
 return function(steps, deckPath)
     steps = steps or 300
     engine.init()
@@ -42,6 +43,7 @@ return function(steps, deckPath)
             retries = retries + 1
             retryKinds[request.kind] = (retryKinds[request.kind] or 0) + 1
             if retries <= 3 then
+                -- Replaces each byte of the response string with two hex digits. c: single character.
                 local hex = pilot:respond(request):gsub(".", function(c) return ("%02x"):format(c:byte()) end)
                 print("rejected", request.kind, "forced=" .. tostring(request.forced), "n=" .. #(request.chains or {}), hex)
             end

@@ -1,47 +1,20 @@
--- Rendering helpers: virtual 1920x1080 canvas scaling, fonts, card images, sleeves and card drawing.
+-- Rendering helpers for custom-drawn parts of the UI: fonts, card images, sleeves and card drawing.
+-- Layout, buttons, text and fields are FlexLove widgets (src/ui/widgets); this file only paints cards.
 local bit = require("bit")
 local C = require("src.engine.constants")
 local db = require("src.engine.db")
+local Card = require("src.engine.card")
 local files = require("src.engine.files")
 local K = require("src.engine.luaconstants")
 
 local gfx = {}
-
-gfx.W, gfx.H = K.SCREEN.W, K.SCREEN.H
-
-local scale, offsetX, offsetY = 1, 0, 0
-
--- Call at the start of love.draw; pair with gfx.endFrame().
-function gfx.beginFrame()
-    local w, h = love.graphics.getDimensions()
-    scale = math.min(w / gfx.W, h / gfx.H)
-    offsetX, offsetY = (w - gfx.W * scale) / 2, (h - gfx.H * scale) / 2
-    love.graphics.push()
-    love.graphics.translate(offsetX, offsetY)
-    love.graphics.scale(scale)
-    love.graphics.setScissor(math.floor(offsetX), math.floor(offsetY), math.ceil(gfx.W * scale), math.ceil(gfx.H * scale))
-end
-
-function gfx.endFrame()
-    love.graphics.setScissor()
-    love.graphics.pop()
-end
-
--- Converts window coordinates (mouse events) to virtual canvas coordinates.
-function gfx.toVirtual(x, y)
-    return (x - offsetX) / scale, (y - offsetY) / scale
-end
-
--- Inverse of toVirtual (used by tools that simulate mouse input).
-function gfx.toWindow(x, y)
-    return x * scale + offsetX, y * scale + offsetY
-end
 
 ----------------------------------------------------------------------------------------------
 -- Fonts
 ----------------------------------------------------------------------------------------------
 
 local fonts = {}
+-- Returns the (cached) font of a size. size: font height in pixels; uses K.FONT.PATH when that file exists.
 function gfx.font(size)
     local f = fonts[size]
     if not f then
@@ -57,12 +30,11 @@ function gfx.font(size)
     return f
 end
 
-function gfx.setFont(size) love.graphics.setFont(gfx.font(size)) end
-
 ----------------------------------------------------------------------------------------------
--- Geometry / widgets
+-- Geometry and colour helpers
 ----------------------------------------------------------------------------------------------
 
+-- True when a point is inside a rectangle. rect: { x, y, w, h }; x, y: the point (same coordinate space as rect).
 function gfx.inside(rect, x, y)
     return x >= rect.x and x <= rect.x + rect.w and y >= rect.y and y <= rect.y + rect.h
 end
@@ -72,21 +44,23 @@ function gfx.color(c, alpha)
     love.graphics.setColor(c[1], c[2], c[3], alpha or c[4] or 1)
 end
 
--- Clips drawing to a rectangle in virtual coordinates (inside any clip that is already active).
--- Pair every gfx.pushClip with a gfx.popClip.
+-- Clips drawing to a rectangle in stage pixels (inside any clip that is already active).
+-- Pair every gfx.pushClip with a gfx.popClip. (UI.beginStage makes setScissor work in stage pixels.)
 local clipStack = {}
+
+-- x, y, w, h: the clip rectangle in stage pixels.
 function gfx.pushClip(x, y, w, h)
     local ox, oy, ow, oh = love.graphics.getScissor()
     clipStack[#clipStack + 1] = { ox, oy, ow, oh }
-    local sx, sy = love.graphics.transformPoint(x, y)
-    local ex, ey = love.graphics.transformPoint(x + w, y + h)
     if ox then
-        sx, sy = math.max(sx, ox), math.max(sy, oy)
-        ex, ey = math.min(ex, ox + ow), math.min(ey, oy + oh)
+        local x2, y2 = math.min(x + w, ox + ow), math.min(y + h, oy + oh)
+        x, y = math.max(x, ox), math.max(y, oy)
+        w, h = math.max(0, x2 - x), math.max(0, y2 - y)
     end
-    love.graphics.setScissor(math.floor(sx), math.floor(sy), math.max(0, math.ceil(ex - sx)), math.max(0, math.ceil(ey - sy)))
+    love.graphics.setScissor(x, y, w, h)
 end
 
+-- Restores the clip that was active before the matching gfx.pushClip.
 function gfx.popClip()
     local previous = table.remove(clipStack)
     if previous and previous[1] then
@@ -94,41 +68,6 @@ function gfx.popClip()
     else
         love.graphics.setScissor()
     end
-end
-
--- Clears the whole window to a palette colour (K.COLOR.BACKGROUND by default).
-function gfx.clear(c)
-    c = c or K.COLOR.BACKGROUND
-    love.graphics.clear(c[1], c[2], c[3], c[4] or 1)
-end
-
-function gfx.panel(x, y, w, h, alpha)
-    local P = K.UI.PANEL
-    gfx.color(K.COLOR.PANEL_FILL, alpha or P.ALPHA)
-    love.graphics.rectangle("fill", x, y, w, h, P.RADIUS, P.RADIUS)
-    gfx.color(K.COLOR.PANEL_BORDER)
-    love.graphics.rectangle("line", x, y, w, h, P.RADIUS, P.RADIUS)
-end
-
--- Draws a clickable button and returns its rect for hit testing.
-function gfx.button(label, x, y, w, h, enabled, mouseX, mouseY, size)
-    local B, colors = K.UI.BUTTON, K.COLOR.BUTTON
-    local hovered = enabled and mouseX and gfx.inside({ x = x, y = y, w = w, h = h }, mouseX, mouseY)
-    if not enabled then
-        gfx.color(colors.DISABLED)
-    elseif hovered then
-        gfx.color(colors.HOVER)
-    else
-        gfx.color(colors.FILL)
-    end
-    love.graphics.rectangle("fill", x, y, w, h, B.RADIUS, B.RADIUS)
-    gfx.color(enabled and colors.BORDER or colors.BORDER_DISABLED)
-    love.graphics.rectangle("line", x, y, w, h, B.RADIUS, B.RADIUS)
-    gfx.color(enabled and colors.TEXT or colors.TEXT_DISABLED)
-    local f = gfx.font(size or K.FONT.SM)
-    love.graphics.setFont(f)
-    love.graphics.printf(label or "error", x + B.TEXT_PAD, y + (h - f:getHeight()) / 2, w - B.TEXT_PAD * 2, "center")
-    return { x = x, y = y, w = w, h = h }
 end
 
 ----------------------------------------------------------------------------------------------
@@ -146,6 +85,7 @@ gfx.ignoredPicDirs = K.PATH.IGNORED_PIC_DIRS
 local function indexPics()
     picIndex = files.index(
         K.PATH.PICS,
+        -- Index key function: strips jpg/jpeg/png extensions so images are looked up by base name. name: file name.
         function(name)
             local base, ext = name:match("^(.+)%.(%w+)$")
             if base and (ext:lower() == "jpg" or ext:lower() == "jpeg" or ext:lower() == "png") then return base end
@@ -159,6 +99,7 @@ function gfx.refreshPics()
     picIndex, images, cover = nil, {}, nil
 end
 
+-- Loads an image file, or returns nil when it cannot be read. path: path inside the game or save folder.
 local function loadImage(path)
     local ok, image = pcall(love.graphics.newImage, path)
     if not ok then return nil end
@@ -193,8 +134,10 @@ end
 local sleeveImages, sleeveIndex, sleeveNames = {}, nil, nil
 local defaultSleeve, playerSleeve = nil, {}
 
+-- Scans the sleeve folder and remembers which card back pictures exist (sleeveIndex / sleeveNames). No parameters.
 local function indexSleeves()
     sleeveIndex, sleeveNames = {}, {}
+    -- Returns the sleeve name for a file name if it is a picture (png/jpg/jpeg), else nil. name: file name.
     local function keyOf(name)
         local base, ext = name:match("^(.+)%.(%w+)$")
         if base and (ext:lower() == "png" or ext:lower() == "jpg" or ext:lower() == "jpeg") then return base end
@@ -218,6 +161,7 @@ function gfx.sleeves()
     return sleeveNames
 end
 
+-- Chooses the card back used for drawing. name: sleeve name; player: 0 or 1 for that player only, nil for everyone.
 function gfx.setSleeve(name, player)
     if player == nil then defaultSleeve = name else playerSleeve[player] = name end
 end
@@ -258,22 +202,10 @@ end
 -- Card drawing
 ----------------------------------------------------------------------------------------------
 
-local T = C.TYPE
 
+-- Returns the r, g, b colour of a card type. t: card type bit flags (as stored in the card database).
 function gfx.typeColor(t)
-    t = t or 0
-    local function has(flag) return bit.band(t, flag) ~= 0 end
-    local colors = K.COLOR.CARD_TYPE
-    local c
-    if has(T.SPELL) then c = colors.SPELL
-    elseif has(T.TRAP) then c = colors.TRAP
-    elseif has(T.LINK) then c = colors.LINK
-    elseif has(T.XYZ) then c = colors.XYZ
-    elseif has(T.SYNCHRO) then c = colors.SYNCHRO
-    elseif has(T.FUSION) then c = colors.FUSION
-    elseif has(T.RITUAL) then c = colors.RITUAL
-    elseif has(T.EFFECT) then c = colors.EFFECT
-    else c = colors.NORMAL end
+    local c = K.COLOR.CARD_TYPE[Card.frameKindOf(t)]
     return c[1], c[2], c[3]
 end
 

@@ -3,6 +3,7 @@
 local protocol = require("src.engine.protocol")
 local constant = require("src.engine.constants")
 local db = require("src.engine.db")
+local Card = require("src.engine.card")
 local bit = require("bit")
 
 local Field = {}
@@ -18,20 +19,14 @@ local ZONES = {
 local Snapshot = {}
 Snapshot.__index = Snapshot
 
+-- Packs a card position into one number used as the snapshot's index key. controller: 0|1; location: location constant; sequence: slot number.
 local function key(controller, location, sequence)
     return controller * 10000000 + location * 10000 + sequence
 end
 
-local function isFaceDown(card) return bit.band(card.position or 0, 0x0A) ~= 0 end
-
--- Whether `viewer` (0/1) may see a card's identity. This is the one place the rules for hidden
--- information live: the board uses it for drawing and the host uses it to censor what it sends.
+-- Whether `viewer` (0/1) may see a card's identity (the rules live in Card:isVisibleTo).
 function Field.isVisible(card, viewer)
-    if card.controller == viewer then return true end
-    local loc = card.location
-    if loc == L.GRAVE then return true end
-    if loc == L.HAND or loc == L.DECK or loc == L.EXTRA then return false end
-    return not isFaceDown(card)
+    return Card.isVisibleTo(card, viewer)
 end
 
 -- Finds a card by controller/location/sequence, or nil.
@@ -39,6 +34,7 @@ function Snapshot:find(controller, location, sequence)
     return self.index[key(controller, location, sequence)]
 end
 
+-- Calls fn for every card of both players. fn(card, controller, zoneName, slot).
 function Snapshot:forEachCard(fn)
     for p = 0, 1 do
         local player = self.players[p]
@@ -66,6 +62,7 @@ function Snapshot:cardsIn(player, zone)
     return out
 end
 
+-- Reads the whole duel state from the core into a Snapshot (players, cards by zone, chain). duel: the engine duel handle.
 function Field.snapshot(duel)
     local snap = setmetatable({ players = {}, index = {}, chain = {} }, Snapshot)
 
@@ -85,7 +82,7 @@ function Field.snapshot(duel)
             for i, card in ipairs(decoded) do
                 if card then
                     card.controller, card.location, card.sequence = p, location, i - 1
-                    card.info = db.getCard(card.code)
+                    card = Card.live(card, db.getCard(card.code))
                     if zoned then
                         slots[i - 1] = card
                     else
@@ -98,6 +95,7 @@ function Field.snapshot(duel)
         end
     end
 
+    -- Protected field query: decodes the core's field query result. Returns the decoded field.
     local ok, field = pcall(function() return protocol.decodeFieldQuery(duel:queryField()) end)
     if ok then
         snap.players[0].lp = field.players[0].lp
@@ -109,20 +107,6 @@ function Field.snapshot(duel)
     return snap
 end
 
-local function censor(card, viewer)
-    if not Field.isVisible(card, viewer) then
-        return {
-            code = 0, hidden = true, controller = card.controller, location = card.location,
-            sequence = card.sequence, position = card.position, owner = card.owner,
-        }
-    end
-    local copy = {}
-    for k, v in pairs(card) do
-        if k ~= "info" then copy[k] = v end
-    end
-    return copy
-end
-
 -- Returns a plain, serializable copy of the snapshot in which every card `viewer` may not see
 -- has its identity removed (code = 0, hidden = true). Safe to send to that player's client.
 function Snapshot:forViewer(viewer)
@@ -132,7 +116,7 @@ function Snapshot:forViewer(viewer)
         local out = { lp = source.lp }
         for _, zone in ipairs(ZONES) do
             local slots = {}
-            for k, card in pairs(source[zone[1]]) do slots[k] = censor(card, viewer) end
+            for k, card in pairs(source[zone[1]]) do slots[k] = Card.censoredFor(card, viewer) end
             out[zone[1]] = slots
         end
         plain.players[p] = out
@@ -153,7 +137,7 @@ function Field.fromPlain(plain)
     for p = 0, 1 do
         for _, zone in ipairs(ZONES) do
             for _, card in pairs(snap.players[p][zone[1]]) do
-                if card.code and card.code ~= 0 then card.info = db.getCard(card.code) end
+                Card.wrap(card).info = (card.code and card.code ~= 0) and db.getCard(card.code) or nil
                 snap.index[key(card.controller, card.location, card.sequence)] = card
             end
         end

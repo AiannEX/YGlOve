@@ -31,14 +31,12 @@ local ROW = B.ROW
 Board.ROW = ROW
 Board.CW, Board.CH = CW, CH
 
-local FACE_DOWN = bit.bor(C.POSITION.FACEDOWN_ATTACK, C.POSITION.FACEDOWN_DEFENSE)
-local DEFENSE = bit.bor(C.POSITION.FACEUP_DEFENSE, C.POSITION.FACEDOWN_DEFENSE)
-
 -- Animation timings (seconds).
 Board.MOVE_TIME = B.MOVE_TIME
 Board.FLIP_TIME = B.FLIP_TIME
 Board.NUDGE_TIME = B.NUDGE_TIME
 
+-- Creates an empty board (no targets, sprites or ghosts yet). Returns the Board object.
 function Board.new()
     return setmetatable({ targets = {}, sprites = {}, ghosts = {}, spriteOf = {} }, Board)
 end
@@ -79,8 +77,6 @@ function Board:zoneRect(viewer, controller, location, sequence)
     end
 end
 
-local function faceDown(card) return bit.band(card.position or 0, FACE_DOWN) ~= 0 end
-
 -- Whether the viewer may see the card's identity.
 Board.isVisible = Field.isVisible
 
@@ -102,15 +98,15 @@ end
 -- Drawing helpers
 ----------------------------------------------------------------------------------------------
 
+-- Draws ATK/DEF (and level/rank text) under a monster card. card: board card; b: its drawn rectangle { x, y, w, h }.
 local function drawStats(card, b)
-    local info = card.info
-    if not info or bit.band(card.type or 0, C.TYPE.MONSTER) == 0 then return end
+    if not card.info or not card:isMonster() then return end
     local S = B.STATS
     local label
-    if bit.band(card.type, C.TYPE.LINK) ~= 0 then
-        label = tostring(card.attack or 0)
+    if card:isLink() then
+        label = card:attackText()
     else
-        label = ("%d/%d"):format(card.attack or 0, card.defense or 0)
+        label = card:attackText() .. "/" .. card:defenseText()
     end
     local f = gfx.font(S.FONT)
     love.graphics.setFont(f)
@@ -123,6 +119,7 @@ local function drawStats(card, b)
     love.graphics.print(label, x + S.TEXT_X, y + S.TEXT_Y)
 end
 
+-- Draws the small badges of a card (overlay material count, counters, ...). card: board card; b: its drawn rectangle.
 local function drawBadges(card, b)
     local G = B.BADGE
     local x = b.x + G.X
@@ -159,6 +156,7 @@ local function drawOverlay(entry, sprite)
     end
 end
 
+-- Draws an empty zone frame. rect: { x, y, w, h }; state: highlight kind ("selectable", ...) or nil; label: text inside the zone.
 local function drawZoneFrame(rect, state, label)
     local F = B.ZONE_FRAME
     gfx.color(K.COLOR.ZONE_FILL)
@@ -181,6 +179,7 @@ local function drawZoneFrame(rect, state, label)
     end
 end
 
+-- Remembers a clickable area for hit testing. rect: { x, y, w, h }; data: what it stands for ({ card } / { zone } / { pile }).
 function Board:addTarget(rect, data)
     data.rect = rect
     self.targets[#self.targets + 1] = data
@@ -193,6 +192,7 @@ local PILE_LABEL = {
     [L.GRAVE] = "GY", [L.REMOVED] = "Banish", [L.DECK] = "Deck", [L.EXTRA] = "Extra",
 }
 
+-- Draws a pile (deck, grave, banished, extra). snapshot: duel state; viewer: player whose view it is; controller: owner (0|1); location: pile location constant; topUp: show the top card face up; state: highlight kind or nil.
 function Board:drawPile(snapshot, viewer, controller, location, topUp, state)
     local name = PILE_NAME[location]
     local rect = self:zoneRect(viewer, controller, location, 0)
@@ -218,11 +218,12 @@ end
 function Board:layout(snapshot, viewer, cardState)
     local entries = {}
 
+    -- Adds one card to the layout list. card: board card; rect: where it is drawn; extra: optional { hand = true }.
     local function add(card, rect, extra)
         local visible = Board.isVisible(card, viewer)
-        local rotated = card.location == L.MZONE and bit.band(card.position or 0, DEFENSE) ~= 0
+        local rotated = card:isDefense()
         local entry = {
-            card = card, visible = visible, down = faceDown(card), code = visible and card.code or 0,
+            card = card, visible = visible, down = card:isFaceDown(), code = visible and card.code or 0,
             rotated = rotated, state = cardState(card), hand = extra and extra.hand or false,
         }
         local cx, cy = rect.x + rect.w / 2, rect.y + rect.h / 2
@@ -269,8 +270,10 @@ end
 -- Sprites: matching cards between snapshots and starting their animations
 ----------------------------------------------------------------------------------------------
 
+-- Identifies a board slot as one number. c, l, s: controller, location, sequence.
 local function slotKey(c, l, s) return c * K.KEY.CONTROLLER + l * K.KEY.LOCATION + s end
 
+-- Counts the cards with a given code. list: array of cards; code: card code.
 local function countCode(list, code)
     local n = 0
     for _, card in ipairs(list) do
@@ -318,6 +321,7 @@ local function steer(sprite, goal)
     sprite:animate({ x = goal.x, y = goal.y, w = goal.w, h = goal.h, rot = goal.rot, lift = goal.lift }, time)
 end
 
+-- Creates the Sprite of a laid-out card. entry: layout entry; x, y: start position (default its goal); props: extra sprite fields.
 local function newSprite(entry, x, y, props)
     local goal = entry.goal
     local sprite = Sprite.new({
@@ -337,6 +341,7 @@ local function distance(sprite, card)
     return (s.location == card.location and 0 or B.OTHER_LOCATION_PENALTY) + math.abs(s.sequence - card.sequence)
 end
 
+-- Matches the new layout to the sprites of the previous one and starts their animations. entries: layout entries; snapshot: new duel state; viewer: player whose view it is.
 function Board:reconcile(entries, snapshot, viewer)
     local old, oldSnapshot = self.sprites, self.snapshot
     local instant = oldSnapshot == nil or self.viewer ~= viewer
@@ -354,6 +359,7 @@ function Board:reconcile(entries, snapshot, viewer)
         bySlot[slotKey(s.controller, s.location, s.sequence)] = sprite
     end
 
+    -- Gives an entry the sprite that was matched to it. entry: layout entry; sprite: the sprite.
     local function claim(entry, sprite)
         claimed[sprite] = true
         byCard[entry.card] = sprite
@@ -461,6 +467,7 @@ end
 -- A sprite whose card is gone: fly to the pile the card went to, or fade out.
 function Board:retire(sprite, oldSnapshot, snapshot, viewer)
     local controller, location = changedPile(oldSnapshot, snapshot, sprite.cardCode, 1)
+    -- Removes a finished ghost sprite from the ghost list.
     local function remove()
         for i, g in ipairs(self.ghosts) do
             if g == sprite then table.remove(self.ghosts, i) return end
@@ -489,8 +496,11 @@ end
 function Board:draw(snapshot, viewer, ctx)
     self.targets = {}
     ctx = ctx or {}
+    -- No-op default card-state callback (no highlighting).
     local cardState = ctx.cardState or function() end
+    -- No-op default zone-state callback (no highlighting).
     local zoneState = ctx.zoneState or function() end
+    -- No-op default pile-state callback (no highlighting).
     local pileState = ctx.pileState or function() end
 
     local entries = self:layout(snapshot, viewer, cardState)

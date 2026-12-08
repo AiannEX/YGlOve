@@ -10,6 +10,7 @@
 
 local K = {}
 
+-- Makes a colour table from 0-255 values. r, g, b: red/green/blue 0..255; a: optional alpha 0..1. Returns { r, g, b, a } in 0..1.
 local function rgb(r, g, b, a) return { r / 255, g / 255, b / 255, a } end
 
 ----------------------------------------------------------------------------------------------
@@ -124,6 +125,10 @@ K.COLOR = {
         TITLE_OUTLINE = { 0, 0, 0 },
         SELECTED_FRAME = rgb(150, 147, 50),
         SCROLLBAR = rgb(209, 208, 214),
+        DROP_VALID = { 0.35, 0.9, 0.5 },    -- outline of the panel a dragged card can be dropped on
+        DROP_INVALID = { 1, 0.4, 0.4 },     -- ... and of one that would refuse it
+        DROP_REMOVE = { 1, 0.55, 0.45 },    -- the database panel while a deck card is over it (drop = remove)
+        DROP_MARKER = { 1, 1, 1 },          -- the bar showing where a dragged card will be inserted
     },
 }
 
@@ -133,11 +138,63 @@ K.COLOR = {
 
 K.UI = {
     PANEL = { ALPHA = 0.92, RADIUS = 6 },
-    BUTTON = { RADIUS = 5, TEXT_PAD = 4 },
+    BUTTON = { RADIUS = 5, TEXT_PAD = 4, BORDER = 1 },
     OUTLINE = { WIDTH = 4, WIDTH_SELECTED = 6, WIDTH_MEDIUM = 3, WIDTH_THIN = 2, MARGIN = 3, RADIUS = 6 },
     BADGE = { FONT = K.FONT.SM, PAD_X = 6, HEIGHT = 23, RADIUS = 4, ALPHA = 0.85, TEXT_Y = 2 },
     CARET_ON = 0.5, -- the text caret is shown for this part of every second
+    FLEX_LOG_LEVEL = 2,   -- FlexLove log verbosity (2 = warnings and errors only)
+    DIALOG_Z = 100,       -- z of the first modal dialog; later ones stack above it
+    POPUP_Z = 90,         -- z of popup menus (below dialogs)
+    FIELD = { RADIUS = 5, BORDER = 2, PAD = 8, FONT = K.FONT.MD, MAX_LENGTH = 64 },
+    CHECKBOX = { BOX = 26, GAP = 10, BORDER = 2, RADIUS = 4, FONT = K.FONT.MD },
+    LIST_ROW = { RADIUS = 4, PAD = 12, FONT = K.FONT.MD },
 }
+
+-- Colour sets of the Button widget by style (K.COLOR.BUTTONS[style]) and of the TextField widget.
+do
+    local B = K.COLOR.BUTTON
+    K.COLOR.BUTTONS = {
+        DEFAULT = {
+            FILL = B.FILL, HOVER = B.HOVER, PRESSED = { 0.14, 0.20, 0.38 }, DISABLED = B.DISABLED,
+            BORDER = B.BORDER, BORDER_DISABLED = B.BORDER_DISABLED, TEXT = B.TEXT, TEXT_DISABLED = B.TEXT_DISABLED,
+        },
+        -- a button that is "on" (e.g. the chosen item of a list)
+        SELECTED = {
+            FILL = K.COLOR.ROW_SELECTED, HOVER = { 0.3, 0.46, 0.72 }, PRESSED = { 0.16, 0.3, 0.52 },
+            DISABLED = B.DISABLED, BORDER = B.BORDER, BORDER_DISABLED = B.BORDER_DISABLED,
+            TEXT = B.TEXT, TEXT_DISABLED = B.TEXT_DISABLED,
+        },
+        -- the wide rows of a list
+        ROW = {
+            FILL = K.COLOR.LIST_ROW, HOVER = K.COLOR.LIST_ROW_HOVER, PRESSED = { 0.16, 0.2, 0.32 },
+            DISABLED = B.DISABLED, BORDER = K.COLOR.INPUT_BORDER_IDLE, BORDER_DISABLED = B.BORDER_DISABLED,
+            TEXT = B.TEXT, TEXT_DISABLED = B.TEXT_DISABLED,
+        },
+    }
+    -- deck editor buttons: a flat fill that brightens on hover, like the mockup
+    local D = K.COLOR.DECKEDIT
+    -- Builds the colour set of an editor button. fill: palette colour; text: label colour (default white).
+    local function editorButton(fill, text)
+        -- Lightens a colour. c: palette colour; amount: 0..1 (how far towards white).
+        local function mix(c, amount) return { c[1] + (1 - c[1]) * amount, c[2] + (1 - c[2]) * amount, c[3] + (1 - c[3]) * amount } end
+        return {
+            FILL = fill, HOVER = mix(fill, 0.12), PRESSED = fill, DISABLED = { fill[1] * 0.5 + D.BACKGROUND[1] * 0.5,
+            fill[2] * 0.5 + D.BACKGROUND[2] * 0.5, fill[3] * 0.5 + D.BACKGROUND[3] * 0.5 }, BORDER = fill,
+            BORDER_DISABLED = fill, TEXT = text or D.TEXT, TEXT_DISABLED = D.MUTED_TEXT,
+        }
+    end
+    K.COLOR.BUTTONS.EDIT_REMOVE = editorButton(D.REMOVE, D.REMOVE_TEXT)
+    K.COLOR.BUTTONS.EDIT_ADD = editorButton(D.ADD)
+    K.COLOR.BUTTONS.EDIT_ACCENT = editorButton(D.ACCENT)
+    K.COLOR.BUTTONS.EDIT_PANEL = editorButton(D.PANEL)
+    K.COLOR.FIELDS = {
+        DEFAULT = {
+            FILL = K.COLOR.INPUT_FILL, BORDER = K.COLOR.INPUT_BORDER_IDLE, BORDER_FOCUS = K.COLOR.INPUT_BORDER_FOCUS,
+            TEXT = K.COLOR.TEXT,
+        },
+        DECKEDIT = { FILL = D.BACKGROUND, BORDER = D.ACCENT, BORDER_FOCUS = D.TEXT, TEXT = D.TEXT },
+    }
+end
 
 -- How a card is drawn (src/ui/gfx.lua)
 K.CARD = {
@@ -146,7 +203,6 @@ K.CARD = {
     SHADOW_ALPHA = 0.35, SHADOW_RADIUS = 4,
     DIM_AMOUNT = 0.45,
     FLIP_HALF = 0.5, -- the card is edge-on at half a flip and shows its other side after it
-    LEVEL_MASK = 0xFF, -- the low byte of a card's level field is the level / rank / link rating
     BACK = { -- card back used when there is no sleeve picture
         FILL = { 0.35, 0.20, 0.10 }, BORDER = { 0.60, 0.40, 0.18 }, INSET = 3,
         OVAL_FILL = { 0.20, 0.10, 0.35 }, OVAL_LINE = { 0.75, 0.55, 0.25 }, OVAL_W = 0.28, OVAL_H = 0.22,
@@ -158,15 +214,14 @@ K.CARD = {
 }
 
 ----------------------------------------------------------------------------------------------
--- Animation (src/ui/anim.lua, src/ui/sprite.lua)
+-- Animation (src/ui/sprite.lua; tweening is done by lib/flux.lua, so easing names are flux's:
+-- linear, quadin, quadout, quadinout, cubicin ... backin, elasticout ...)
 ----------------------------------------------------------------------------------------------
 
 K.ANIM = {
     DEFAULT_TIME = 0.3,
-    DEFAULT_EASE = "cubicOut",
-    FLIP_EASE = "quadInOut",
-    BACK_OVERSHOOT = 1.70158,
-    MIN_DURATION = 1e-6,
+    DEFAULT_EASE = "cubicout",
+    FLIP_EASE = "quadinout",
 }
 
 ----------------------------------------------------------------------------------------------
@@ -416,6 +471,17 @@ K.DECKEDIT = {
         STATUS_X = 540, STATUS_Y = 884, STATUS_W = 420, STATUS_FONT = K.FONT.LG,
     },
 
+    -- dragging cards (database <-> decks, and inside the decks)
+    DRAG = {
+        THRESHOLD = 6,            -- pixels the mouse must move with the button down before a click becomes a drag
+        GHOST_ALPHA = 0.85, GHOST_SHADOW = 8,
+        SHRINK_TIME = 0.12,       -- a card taken from the database shrinks to deck size
+        RETURN_TIME = 0.18,       -- a cancelled card flies back
+        SOURCE_ALPHA = 0.3,       -- the slot a deck card was lifted from
+        OUTLINE = 4, MARKER_W = 4, MARKER_MARGIN = 2,
+        REMOVE_LABEL = "Drop here to remove", REMOVE_LABEL_Y = 10,
+    },
+
     -- Main / Extra / Side Deck panels on the right
     DECK_COLUMNS = 10,
     CENTER_PARTIAL_ROWS = true, -- centre a last row that is not full, as in the mockup
@@ -454,6 +520,9 @@ K.DEV = {
     SCREENSHOT_CAPTURE_FRAME = 3, -- frame on which the screenshot is taken
     SCREENSHOT_QUIT_FRAME = 8,    -- frame on which the game quits afterwards
     SMOKE_STEPS = 300, NETTEST_STEPS = 600, NETSHOT_STEPS = 60, UISIM_STEPS = 500,
+    -- Action debugging: every idle / battle request appends the commands the core offered (and the board slot each one
+    -- was matched to) to ACTION_LOG in the save folder. F3 in a duel shows the same list on screen.
+    LOG_ACTIONS = true, ACTION_LOG = "debug_actions.log", DEBUG_KEY = "f3",
 }
 
 return K

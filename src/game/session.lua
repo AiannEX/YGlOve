@@ -15,6 +15,7 @@ local Field = require("src.engine.field")
 
 local Session = {}
 
+-- Starts a local two-player match on one screen. deckA, deckB: decks ({ main, extra }). Returns the match (a Session).
 function Session.hotseat(deckA, deckB)
     local match = Match.new({ decks = { deckA, deckB } })
     match:start()
@@ -28,6 +29,7 @@ end
 local Host = {}
 Host.__index = Host
 
+-- Starts a network match as host. conn: connection to the client; hostDeck, clientDeck: decks; hostPlayer: seat of the host (0|1, default 0). Returns the host session.
 function Session.host(conn, hostDeck, clientDeck, hostPlayer)
     hostPlayer = hostPlayer or 0
     local decks = {}
@@ -46,6 +48,7 @@ function Session.host(conn, hostDeck, clientDeck, hostPlayer)
     return self
 end
 
+-- Adds a line to the duel log.
 function Host:addLog(line) self.match:addLog(line) end
 
 -- Copies the match state into the session fields and pushes the client's view to it.
@@ -66,6 +69,7 @@ function Host:sync()
     self:publish()
 end
 
+-- Publishes the current state and request to the client: the snapshot (hidden info removed) and what it must answer.
 function Host:publish()
     if self.conn.closed then return end
     local m = self.match
@@ -93,10 +97,12 @@ function Host:publish()
     })
 end
 
+-- Whether bytes are an acceptable response from the client. bytes: string from the network.
 local function validBytes(bytes)
     return type(bytes) == "string" and #bytes <= 4096
 end
 
+-- Per-frame: reads the client's messages (responses, leave) and plays them.
 function Host:update()
     for _, message in ipairs(self.conn:poll()) do
         if message.t == "response" then
@@ -116,11 +122,13 @@ function Host:update()
     end
 end
 
+-- Plays the host's own answer. bytes: protocol response.
 function Host:respond(bytes)
     self.match:respond(bytes)
     self:sync()
 end
 
+-- Ends the match and tells the client.
 function Host:destroy()
     if not self.conn.closed then
         self.conn:send({ t = "leave" })
@@ -136,6 +144,7 @@ end
 local Client = {}
 Client.__index = Client
 
+-- Creates the client side of a network match. conn: connection to the host; player: the client's seat (0|1).
 function Session.client(conn, player)
     return setmetatable({
         conn = conn, localPlayer = player, version = 0, log = {}, turn = 0, turnPlayer = 0,
@@ -143,8 +152,10 @@ function Session.client(conn, player)
     }, Client)
 end
 
+-- Adds a line to the local copy of the log.
 function Client:addLog(line) self.log[#self.log + 1] = line end
 
+-- Handles a message from the host (state, request, finish ...). message: decoded network message with .t.
 function Client:handle(message)
     if message.t == "state" then
         self.snapshot = Field.fromPlain(message.snapshot)
@@ -160,6 +171,7 @@ function Client:handle(message)
     end
 end
 
+-- Per-frame: reads the host's messages and notices a lost connection.
 function Client:update()
     for _, message in ipairs(self.conn:poll()) do self:handle(message) end
     if self.conn.closed and not self.disconnected and not self.finished then
@@ -168,6 +180,7 @@ function Client:update()
     end
 end
 
+-- Sends the client's answer to the host. bytes: protocol response.
 function Client:respond(bytes)
     if not self.request then return end
     self.conn:send({ t = "response", id = self.requestId, bytes = bytes })
@@ -175,6 +188,7 @@ function Client:respond(bytes)
     self.version = self.version + 1
 end
 
+-- Leaves the match and closes the connection.
 function Client:destroy()
     if not self.conn.closed then
         self.conn:send({ t = "leave" })

@@ -7,14 +7,17 @@ local announce = {}
 
 local TWO32 = 4294967296
 
+-- Splits a 64-bit number into its low and high 32-bit halves. n: number; returns low, high.
 local function split(n) return n % TWO32, math.floor(n / TWO32) end
 
+-- Applies a 32-bit bit operation to two 64-bit numbers. fn: bit.band/bor/bxor; a, b: the operands; returns the 64-bit result.
 local function bitwise(fn, a, b)
     local al, ah = split(a)
     local bl, bh = split(b)
     return (fn(al, bl) % TWO32) + (fn(ah, bh) % TWO32) * TWO32
 end
 
+-- 64-bit AND. a, b: the operands.
 local band = function(a, b) return bitwise(bit.band, a, b) end
 
 -- Opcode id = high 32 bits of the 64-bit opcode (all opcodes have 0x40000000 set).
@@ -30,6 +33,7 @@ local OP = {
 
 local MARINE_DOLPHIN, TWINKLE_MOSS = 78734254, 13857930
 
+-- Converts a boolean to 1 or 0. v: any value (truthy = 1).
 local function b2n(v) return v and 1 or 0 end
 
 -- card: db card table; opcodes: array of u64 numbers from the request.
@@ -37,7 +41,9 @@ function announce.isDeclarable(card, opcodes)
     local stack = {}
     local aliases, tokens = false, false
 
+    -- Removes and returns the top value of the opcode stack.
     local function pop() return table.remove(stack) end
+    -- Pushes a value on the opcode stack. v: the value.
     local function push(v) stack[#stack + 1] = v end
 
     for _, value in ipairs(opcodes) do

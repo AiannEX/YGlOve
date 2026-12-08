@@ -6,6 +6,7 @@ local text = {}
 local system = {}
 local loaded = false
 
+-- Loads strings.conf (system texts). path: file path, default assets/strings.conf.
 function text.load(path)
     path = path or "assets/strings.conf"
     loaded = true
@@ -19,6 +20,7 @@ function text.load(path)
     return true
 end
 
+-- System text with an id, or nil. id: number from strings.conf.
 function text.system(id)
     if not loaded then text.load() end
     return system[id]
@@ -37,6 +39,7 @@ function text.describe(desc, lookup)
     return nil
 end
 
+-- Names of the entries of a table whose bit is set in a value. value: bit mask; names: array of { bit, name }.
 local function maskNames(value, names)
     local out = {}
     for _, entry in ipairs(names) do
@@ -80,6 +83,7 @@ function text.attributes(value)
     return table.concat(maskNames(value, text.attributeNames), "/")
 end
 
+-- Monster type names ("Warrior/Spellcaster") for a race mask. value: 64-bit race mask.
 function text.races(value)
     return table.concat(maskNames(value % 4294967296, text.raceNames), "/")
 end

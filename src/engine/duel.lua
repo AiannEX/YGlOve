@@ -24,7 +24,23 @@ local suppressYieldError = false
 
 -- Called as handler(message, logType) for core/script logs. Replace it to route logs elsewhere.
 -- The core complains once per card that has no script (vanilla monsters); that is not an error.
+-- The last core/script log lines (newest last), kept so the duel screen's F3 panel can show script errors.
+-- Lines the console filter below hides are kept too, tagged "(hidden)".
+Duel.recentLogs = {}
+local RECENT_LOG_LIMIT = 40
+
+-- Remembers one log line for Duel.recentLogs. message: the text; logType: the core's log level; hidden: true when the console filter drops it.
+local function remember(message, logType, hidden)
+    local logs = Duel.recentLogs
+    logs[#logs + 1] = ("[%d]%s %s"):format(logType, hidden and " (hidden)" or "", message)
+    if #logs > RECENT_LOG_LIMIT then table.remove(logs, 1) end
+end
+
+-- Default log handler: remembers the line, hides known noise, prints the rest. message: log text; logType: the core's log level.
 Duel.logHandler = function(message, logType)
+    local hidden = (suppressYieldError and message:find("yield from outside a coroutine", 1, true))
+        or (not Duel.verbose and message:find("initial_effect): attempt to call an error function", 1, true))
+    remember(message, logType, hidden)
     if suppressYieldError and message:find("yield from outside a coroutine", 1, true) then return end
     if not Duel.verbose and message:find("initial_effect): attempt to call an error function", 1, true) then
         return
@@ -35,7 +51,9 @@ end
 -- setcodes arrays handed to the core must stay valid until cardReaderDone.
 local cardKeepAlive = {}
 
+-- Wraps a callback that the core calls so an error in it is printed instead of crashing the core. fn: the callback; fallback: value returned when it fails.
 local function protect(fn, fallback)
+    -- Wrapper returned for a core callback: runs fn under pcall so Lua errors are logged instead of crossing into C. ...: forwarded callback arguments.
     return function(...)
         local ok, result = pcall(fn, ...)
         if not ok then
@@ -72,6 +90,7 @@ local cardReader = ffi.cast("OCG_DataReader", protect(function(_, code, data)
     end
 end))
 
+-- Core callback: the core is done with a card-data record, so release the kept-alive copy. data: card data struct (uses data.code).
 local cardReaderDone = ffi.cast("OCG_DataReaderDone", protect(function(_, data)
     cardKeepAlive[data.code] = nil
 end))
@@ -80,7 +99,9 @@ end))
 -- name exists in several folders, the one closest to the root wins, then alphabetical order.
 local scriptIndex
 
+-- Scans assets/scripts and remembers every .lua file by name (scriptIndex), so card scripts can be found in sub-folders.
 local function indexScripts()
+    -- Index filter: keeps only .lua script files, returning the name (or nil to skip). name: file name.
     scriptIndex = files.index("assets/scripts", function(name)
         return name:lower():match("%.lua$") and name or nil
     end)
@@ -89,6 +110,7 @@ end
 -- Forget the cached script list (call after adding scripts while the game is running).
 function Duel.refreshScripts() scriptIndex = nil end
 
+-- Reads a whole file as a string, or nil when it cannot be opened. path: file path on disk.
 local function readFile(path)
     local file = io.open(path, "rb")
     if not file then return nil end
@@ -97,6 +119,7 @@ local function readFile(path)
     return contents
 end
 
+-- Finds and reads a card script for the core. name: script name the core asks for (e.g. "c12345.lua" or "utility.lua"); returns the source or nil.
 local function readScript(name)
     local rest = name:gsub("\\", "/"):gsub("^%./", ""):gsub("^script/", "")
     local contents = readFile(paths.scripts .. "/" .. rest) -- exact relative path first
@@ -107,6 +130,7 @@ local function readScript(name)
     return found and readFile(paths.root .. "/" .. found) or nil
 end
 
+-- Core callback: the core asks for a script by name; loads it and hands it to the core. duel: duel handle, name: C string script name.
 local scriptReader = ffi.cast("OCG_ScriptReader", protect(function(_, duel, name)
     local scriptName = ffi.string(name)
     local contents = readScript(scriptName)
@@ -121,6 +145,7 @@ local scriptReader = ffi.cast("OCG_ScriptReader", protect(function(_, duel, name
     return core.OCG_LoadScript(duel, contents, #contents, scriptName)
 end, 0))
 
+-- Core callback: forwards a core log line to Duel.logHandler. message: C string, logType: log level number.
 local logHandler = ffi.cast("OCG_LogHandler", protect(function(_, message, logType)
     if Duel.logHandler then Duel.logHandler(ffi.string(message), logType) end
 end))
@@ -140,6 +165,7 @@ local function randomSeed()
     return seed
 end
 
+-- Copies player options onto a duel options table. target: the core's player struct; opts: this player's options (lp, startHand, draw); defaults: values used when opts has none.
 local function configurePlayer(target, opts, defaults)
     opts = opts or {}
     target.startingLP = opts.lp or defaults.lp or 8000
@@ -244,6 +270,7 @@ function Duel:shuffleDeck(player)
     suppressYieldError = false
 end
 
+-- Starts the duel (once). Does nothing when already started.
 function Duel:start()
     if self.started then return end
     core.OCG_StartDuel(self.handle)
@@ -311,10 +338,12 @@ function Duel:setResponse(response)
     core.OCG_DuelSetResponse(self.handle, buffer, length)
 end
 
+-- Number of cards in a location. team: player 0|1; location: location constant.
 function Duel:queryCount(team, location)
     return core.OCG_DuelQueryCount(self.handle, team, location)
 end
 
+-- Builds the core's query request struct. info: { flags, controller, location, sequence }.
 local function queryInfo(info)
     local q = ffi.new("OCG_QueryInfo[1]")
     q[0].flags = info.flags
@@ -325,6 +354,7 @@ local function queryInfo(info)
     return q
 end
 
+-- Copies a core buffer into a Lua string. buffer: pointer returned by the core (or nil); length: one-element array with its size.
 local function bufferToString(buffer, length)
     if buffer == nil or length[0] == 0 then return "" end
     return ffi.string(buffer, length[0])
@@ -337,16 +367,19 @@ function Duel:query(info)
     return bufferToString(core.OCG_DuelQuery(self.handle, length, queryInfo(info)), length)
 end
 
+-- Queries the cards of one location (raw buffer). info: { flags, controller, location, sequence }.
 function Duel:queryLocation(info)
     local length = ffi.new("uint32_t[1]")
     return bufferToString(core.OCG_DuelQueryLocation(self.handle, length, queryInfo(info)), length)
 end
 
+-- Queries the whole field (raw buffer): life points, zones and counts of both players.
 function Duel:queryField()
     local length = ffi.new("uint32_t[1]")
     return bufferToString(core.OCG_DuelQueryField(self.handle, length), length)
 end
 
+-- Frees the duel in the core. Safe to call twice.
 function Duel:destroy()
     if self.handle ~= nil then
         core.OCG_DestroyDuel(ffi.gc(self.handle, nil))

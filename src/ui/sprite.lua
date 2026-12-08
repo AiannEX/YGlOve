@@ -1,18 +1,18 @@
 -- A card on screen as an animatable object. Anything that moves, turns, fades or scales is a
--- Sprite; the Board owns one per visible card and the tween engine (src/ui/anim.lua) drives it.
+-- Sprite; the Board owns one per visible card and flux (lib/flux.lua, updated from main.lua) drives it.
 --
 --   local s = Sprite.new({ code = 123, x = 400, y = 300, w = 96, h = 138 })
 --   s:moveTo(800, 500, 0.35)             -- slide (x, y is the card centre)
 --   s:rotateTo(-math.pi / 2, 0.2)         -- defense position
 --   s:flipTo(true, 0.25)                 -- turn face-down (false = face-up)
 --   s:fadeTo(0, 0.3, { onDone = fn })    -- fade out
---   s:animate({ x = 0, scale = 1.2, lift = 20 }, 0.4, { ease = "backOut", delay = 0.1 })
+--   s:animate({ x = 0, scale = 1.2, lift = 20 }, 0.4, { ease = "backout", delay = 0.1 })  -- flux easing names
 --   s:sequence({ { x = 100, y = 100, time = 0.2 }, { alpha = 0, time = 0.3 } })
 --   s:snap({ x = 10, y = 10 })           -- set instantly, cancelling running tweens
 --
 -- Fields: x, y (centre), w, h, rot (radians), scale, alpha, lift (shadow height in pixels),
 -- flip (0..1, managed by flipTo), faceDown, code, dim, sleeve.
-local anim = require("src.ui.anim")
+local flux = require("lib.flux")
 local gfx = require("src.ui.gfx")
 local K = require("src.engine.luaconstants")
 
@@ -21,6 +21,26 @@ Sprite.__index = Sprite
 
 local DEFAULT_TIME = K.ANIM.DEFAULT_TIME
 
+-- Set to false to make every animation finish instantly (tests and tools that never advance time).
+Sprite.animations = true
+
+-- The flux tweens currently running on a sprite.
+local function runningTweens(sprite)
+    local list = {}
+    for tween in pairs(flux.tweens[sprite] or {}) do list[#list + 1] = tween end
+    return list
+end
+
+-- Drops the given fields from the sprite's running tweens, so a new tween on a field replaces the old one
+-- (and a tween that has nothing left to animate is cancelled without calling its completion callback).
+local function releaseFields(sprite, keys)
+    for _, tween in ipairs(runningTweens(sprite)) do
+        for key in pairs(keys) do tween.vars[key] = nil end
+        if next(tween.vars) == nil then tween:stop() end
+    end
+end
+
+-- Creates a sprite (an animated card picture). fields: optional initial values (code, x, y, w, h, rot, alpha, ...).
 function Sprite.new(fields)
     local s = setmetatable({
         code = 0, x = 0, y = 0, w = K.BOARD.CARD_W, h = K.BOARD.CARD_H, rot = 0, scale = 1, alpha = 1, lift = 0, flip = 0,
@@ -30,14 +50,30 @@ function Sprite.new(fields)
     return s
 end
 
--- Tweens any numeric fields. opts: ease, delay, onDone.
+-- Tweens any numeric fields. opts: ease (a flux easing name, default K.ANIM.DEFAULT_EASE), delay, onDone.
 function Sprite:animate(props, duration, opts)
-    return anim.to(self, props, duration or DEFAULT_TIME, opts)
+    opts = opts or {}
+    duration = duration or DEFAULT_TIME
+    local delay = opts.delay or 0
+
+    if not Sprite.animations or (duration <= 0 and delay <= 0) then
+        releaseFields(self, props)
+        for key, value in pairs(props) do self[key] = value end
+        if opts.onDone then opts.onDone(self) end
+        return nil
+    end
+
+    releaseFields(self, props)
+    local tween = flux.to(self, duration, props):ease(opts.ease or K.ANIM.DEFAULT_EASE):delay(delay)
+    -- Tween completion: calls opts.onDone with the sprite.
+    if opts.onDone then tween:oncomplete(function() opts.onDone(self) end) end
+    return tween
 end
 
 -- Runs steps one after another. Each step is a table of fields plus `time` and optional `ease`,
 -- `delay`, `call` (function run when the step finishes). opts.onDone runs after the last step.
 function Sprite:sequence(steps, opts)
+    -- Runs step number i of the sequence and queues the next one. i: step index.
     local function run(i)
         local step = steps[i]
         if not step then
@@ -50,6 +86,7 @@ function Sprite:sequence(steps, opts)
         end
         self:animate(props, step.time, {
             ease = step.ease, delay = step.delay,
+            -- A step finished: calls its `call` function and starts the next step.
             onDone = function()
                 if step.call then step.call(self) end
                 run(i + 1)
@@ -59,22 +96,27 @@ function Sprite:sequence(steps, opts)
     run(1)
 end
 
+-- Slides the card to a position. x, y: target centre (stage pixels); duration: seconds; opts: see Sprite:animate.
 function Sprite:moveTo(x, y, duration, opts)
     return self:animate({ x = x, y = y }, duration, opts)
 end
 
+-- Turns the card to an angle. angle: radians; duration: seconds; opts: see Sprite:animate.
 function Sprite:rotateTo(angle, duration, opts)
     return self:animate({ rot = angle }, duration, opts)
 end
 
+-- Fades the card. value: target alpha 0..1; duration: seconds; opts: see Sprite:animate.
 function Sprite:fadeTo(value, duration, opts)
     return self:animate({ alpha = value }, duration, opts)
 end
 
+-- Scales the card. value: target scale factor; duration: seconds; opts: see Sprite:animate.
 function Sprite:scaleTo(value, duration, opts)
     return self:animate({ scale = value }, duration, opts)
 end
 
+-- Changes the drawn size. w, h: target size in pixels; duration: seconds; opts: see Sprite:animate.
 function Sprite:resizeTo(w, h, duration, opts)
     return self:animate({ w = w, h = h }, duration, opts)
 end
@@ -95,18 +137,29 @@ end
 
 -- Sets fields immediately and cancels any tween on them.
 function Sprite:snap(props)
-    for k, v in pairs(props) do
-        anim.cancel(self, k)
-        self[k] = v
+    releaseFields(self, props)
+    for k, v in pairs(props) do self[k] = v end
+end
+
+-- Stops every running animation where it is.
+function Sprite:stop()
+    for _, tween in ipairs(runningTweens(self)) do tween:stop() end
+end
+
+-- Jumps to the end of every running animation (calling their completion callbacks).
+function Sprite:finish()
+    for _, tween in ipairs(runningTweens(self)) do
+        tween:stop()
+        for key, var in pairs(tween.vars) do
+            -- once a tween has started its entries are { start, diff }; before that they are the target values
+            self[key] = type(var) == "table" and var.start + var.diff or var
+        end
+        if tween._oncomplete then tween._oncomplete() end
     end
 end
 
-function Sprite:stop() anim.cancel(self) end
-
--- Jumps to the end of every running animation.
-function Sprite:finish() anim.finish(self) end
-
-function Sprite:isAnimating() return anim.busy(self) end
+-- True while a tween is still running on this sprite.
+function Sprite:isAnimating() return flux.tweens[self] ~= nil end
 
 -- Axis-aligned bounds of the card as currently drawn (before scaling).
 function Sprite:bounds()
@@ -115,6 +168,7 @@ function Sprite:bounds()
     return { x = self.x - w / 2, y = self.y - h / 2, w = w, h = h }
 end
 
+-- Paints the card at its current position, size, rotation and alpha.
 function Sprite:draw()
     if self.alpha <= 0 then return end
     gfx.drawCardAt(self.code, self.x, self.y, self.w, self.h, {

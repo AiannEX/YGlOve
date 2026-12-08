@@ -1,124 +1,80 @@
--- Developer tool: plays a duel through the real UI code by simulating mouse clicks, to catch
--- errors in prompts/modals that the headless autopilot cannot reach.
+-- Developer tool: plays a duel through the real UI code (FlexLove widgets, prompts, modals) by "clicking" the
+-- widgets that the scene says are clickable (scene:automation()), to catch errors in prompts/modals that the
+-- headless autopilot cannot reach.
 --   love . --uisim [steps]
-local gfx = require("src.ui.gfx")
+local UI = require("src.ui.ui")
 local ydk = require("src.engine.ydk")
 
-local function center(r) return r.x + r.w / 2, r.y + r.h / 2 end
-
-local function click(scene, x, y)
-    local wx, wy = gfx.toWindow(x, y)
-    scene:mousepressed(wx, wy, 1)
-end
-
-local function clickRect(scene, rect) click(scene, center(rect)) end
-
-local function enabledOf(b)
-    local e = b.enabled
-    if type(e) == "function" then e = e() end
-    return e
-end
-
+-- Picks a random element of a list. rng: love.math random generator; list: non-empty array.
 local function pick(rng, list) return list[rng:random(#list)] end
 
--- Returns true if it did something.
-local function stepModal(scene, modal, rng, stuck)
-    if modal.buttons and modal.buttons[1] and modal.buttons[1].option then -- Modals.choice
-        local options = {}
-        for _, r in ipairs(modal.buttons) do
-            if r.option.enabled ~= false then options[#options + 1] = r end
-        end
-        clickRect(scene, pick(rng, options))
+-- Entries of an action list that can be used right now. actions: list of { role, enabled, run }; role: optional filter.
+local function usable(actions, role)
+    local out = {}
+    for _, a in ipairs(actions) do
+        if a.enabled ~= false and (role == nil or a.role == role) then out[#out + 1] = a end
+    end
+    return out
+end
+
+-- Does one thing in an open modal dialog. actions: modal:automation(); rng: random generator; stuck: how many
+-- steps nothing has changed. Returns true if it did something.
+local function stepModal(actions, rng, stuck)
+    local options = usable(actions, "option")
+    if #options > 0 then pick(rng, options).run() return true end
+
+    local confirm = usable(actions, "confirm")
+    if #confirm > 0 then confirm[1].run() return true end
+
+    local types = usable(actions, "type")
+    local items = usable(actions, "item")
+    if #items > 0 and stuck < 6 then
+        items[(stuck % #items) + 1].run()
         return true
     end
-    if modal.confirm and modal.rects then -- Modals.mask
-        if modal.confirm.enabled then clickRect(scene, modal.confirm) return true end
-        clickRect(scene, modal.rects[(stuck % #modal.rects) + 1])
-        return true
-    end
-    if modal.query ~= nil then -- Modals.announceCard
-        if #modal.results > 0 then clickRect(scene, modal.rects[1]) return true end
-        modal:textinput("a")
-        modal:textinput("e")
-        return true
-    end
-    -- Modals.cardList
-    local buttons = {}
-    for _, r in ipairs(modal.buttonRects) do
-        if r.enabled then buttons[#buttons + 1] = r end
-    end
-    for _, r in ipairs(buttons) do
-        if r.button.label == "Confirm" or r.button.label == "Finish" then clickRect(scene, r) return true end
-    end
-    if #modal.itemRects > 0 and stuck < 6 then
-        local open = {}
-        for _, r in ipairs(modal.itemRects) do
-            local item = modal.items[r.index]
-            if not item.selected and item.enabled ~= false then open[#open + 1] = r end
-        end
-        if #open > 0 then
-            clickRect(scene, open[(stuck % #open) + 1])
-            return true
-        end
-    end
-    if #buttons > 0 then clickRect(scene, buttons[1]) return true end
+    if #types > 0 then types[1].run() return true end
+
+    local buttons = usable(actions, "button")
+    if #buttons > 0 then buttons[1].run() return true end
     return false
 end
 
 local stats = { pileOpens = 0, pileResponses = 0 }
 
-local function stepBoard(scene, rng, stuck)
-    local prompt = scene.prompt
-    if not prompt then return false end
+-- Does one thing on the duel board: answers the action menu, picks a zone / card, or presses a bar button.
+-- out: scene:automation(); rng: random generator; stuck: steps without change; hasActions: the prompt is an idle
+-- command request. Returns true if it did something.
+local function stepBoard(out, rng, stuck, hasActions)
+    if out.menu and #out.menu > 0 then
+        pick(rng, out.menu).run()
+        return true
+    end
+    if #out.zones > 0 then pick(rng, out.zones).run() return true end
 
-    if prompt.menu and prompt.menu.rects then
-        clickRect(scene, pick(rng, prompt.menu.rects))
+    for _, b in ipairs(out.buttons) do
+        if b.enabled and b.label == "Confirm" then b.run() return true end
+    end
+
+    if #out.cards > 0 and (not hasActions or rng:random(10) <= 7) and stuck < 8 then
+        local card = pick(rng, out.cards)
+        if card.pile then stats.pileOpens = stats.pileOpens + 1 end
+        card.run()
         return true
     end
 
-    local pileRects = {}
-    local cards, zones = {}, {}
-    for _, t in ipairs(scene.board.targets) do
-        if t.card and prompt:cardState(t.card) == "selectable" then cards[#cards + 1] = t.rect end
-        if t.pile and prompt:pileState(t.pile.controller, t.pile.location) == "selectable" then
-            cards[#cards + 1] = t.rect
-            pileRects[t.rect] = true
-        end
-        if t.zone then
-            local z = t.zone
-            local s = prompt:zoneState(z.controller, z.location, z.sequence)
-                or (z.alt and prompt:zoneState(z.alt.controller, z.alt.location, z.alt.sequence))
-            if s == "selectable" then zones[#zones + 1] = t.rect end
-        end
-    end
-
-    if #zones > 0 then clickRect(scene, pick(rng, zones)) return true end
-
-    for _, b in ipairs(scene.buttonRects or {}) do
-        if enabledOf(b.button) and (b.button.label == "Confirm") then clickRect(scene, b) return true end
-    end
-
-    if #cards > 0 and (prompt.actions == nil or rng:random(10) <= 7) and stuck < 8 then
-        local rect = pick(rng, cards)
-        if pileRects[rect] then stats.pileOpens = stats.pileOpens + 1 end
-        clickRect(scene, rect)
-        return true
-    end
-
-    local buttons = {}
-    for _, b in ipairs(scene.buttonRects or {}) do
-        if enabledOf(b.button) then buttons[#buttons + 1] = b end
-    end
-    if #buttons > 0 then clickRect(scene, pick(rng, buttons)) return true end
+    local buttons = usable(out.buttons)
+    if #buttons > 0 then pick(rng, buttons).run() return true end
     return false
 end
 
+-- Runs the simulation. switch: scene switcher from main.lua; steps: how many clicks to make at most.
 return function(switch, steps)
-    require("src.ui.anim").enabled = false -- nothing advances time here, so skip card animations
+    require("src.ui.sprite").animations = false -- nothing advances time here, so skip card animations
     local decks = ydk.list()
     local deck = assert(ydk.load(assert(decks[1], "no decks found")))
-    local scene = switch("duel", require("src.game.session").hotseat(deck, deck))
+    local scene = switch("duel", require("src.game.session").hotseat(deck, deck))
     local plainRespond = scene.respond
+    -- Counts the answers given from the pile browser (so the summary shows that path was exercised).
     function scene:respond(bytes)
         if self.pileModal then stats.pileResponses = stats.pileResponses + 1 end
         return plainRespond(self, bytes)
@@ -130,9 +86,13 @@ return function(switch, steps)
         local match = scene.session
         if match.finished then break end
 
+        -- Runs one simulated frame (UI update + scene update + draw) under xpcall so errors are reported rather than thrown.
         local ok, err = xpcall(function()
-            scene:draw()
-            if scene.curtain then click(scene, 10, 10) return end
+            UI.update(0.016)
+            scene:update(0.016)
+            UI.draw()
+            local out = scene:automation()
+            if out.curtain then scene:setCurtain(false) return end
             local request = match.request
             if request then
                 kinds[request.kind] = (kinds[request.kind] or 0) + 1
@@ -142,15 +102,18 @@ return function(switch, steps)
                 if #recent > 6 then table.remove(recent, 1) end
             end
 
-            local modal = scene:activeModal()
             -- A new modal (e.g. a card reveal being dismissed) counts as progress.
-            local signature = (request and (request.kind .. #match.log) or "none") .. tostring(modal)
+            local signature = (request and (request.kind .. #match.log) or "none") .. tostring(out.modal ~= nil)
             stuck = (signature == last) and stuck + 1 or 0
             last = signature
             if match.notice then notices = notices + 1 end
 
             local did
-            if modal then did = stepModal(scene, modal, rng, stuck) else did = stepBoard(scene, rng, stuck) end
+            if out.modal then
+                did = stepModal(out.modal, rng, stuck)
+            else
+                did = stepBoard(out, rng, stuck, scene.prompt and scene.prompt.actions ~= nil)
+            end
             if not did then scene:keypressed("escape") end
             actions = actions + 1
         end, debug.traceback)

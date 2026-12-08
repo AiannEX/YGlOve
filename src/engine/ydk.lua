@@ -1,6 +1,7 @@
 -- .ydk deck files: #main / #extra / !side sections, one card code per line.
 local ydk = {}
 
+-- Parses the text of a .ydk deck file. contents: file text. Returns { main, extra, side } arrays of card codes.
 function ydk.parse(contents)
     local deck = { main = {}, extra = {}, side = {} }
     local section = deck.main
@@ -57,6 +58,7 @@ function ydk.save(path, deck)
 
     local lines = {}
 
+    -- Writes one section (#main / #extra / !side) into `lines`. name: section header; cards: array of card codes.
     local function writeSection(name, cards)
         lines[#lines + 1] = name
         for _, code in ipairs(cards or {}) do

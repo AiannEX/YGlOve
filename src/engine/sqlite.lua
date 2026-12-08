@@ -37,10 +37,12 @@ function M.open(path, options)
     return setmetatable({ handle = ptr[0], path = path }, Database)
 end
 
+-- Builds an error message with SQLite's last error text. self: the database; what: what was being done.
 function Database:_error(what)
     return ("%s: %s"):format(what, ffi.string(lib.sqlite3_errmsg(self.handle)))
 end
 
+-- Binds the values of a query's ? placeholders. stmt: SQLite statement; params: array of numbers/strings/nil.
 local function bind(stmt, params)
     for i, value in ipairs(params) do
         local t = type(value)
@@ -65,6 +67,7 @@ local function bind(stmt, params)
     return 0
 end
 
+-- Reads one column of the current result row. stmt: SQLite statement; i: zero-based column.
 local function readColumn(stmt, i)
     local t = lib.sqlite3_column_type(stmt, i)
     if t == TYPE_INTEGER then
@@ -144,10 +147,12 @@ function Database:exec(sql, params)
     return lib.sqlite3_changes(self.handle)
 end
 
+-- Row id of the last inserted row.
 function Database:lastInsertId()
     return tonumber(lib.sqlite3_last_insert_rowid(self.handle))
 end
 
+-- Closes the database. Safe to call twice.
 function Database:close()
     if self.handle ~= nil then
         lib.sqlite3_close(self.handle)

@@ -1,0 +1,30 @@
+-- ListRow: one full-width row of a list (a deck name, a lobby entry ...). A Button with the "ROW" look
+-- whose text is left-aligned, which can be marked as selected.
+--   local row = ListRow.new({ parent = panel, x = 0, y = 0, w = 600, h = 44, label = "My deck", onClick = fn })
+--   row:setSelected(true)
+local UI = require("src.ui.ui")
+local K = require("src.engine.luaconstants")
+local Button = require("src.ui.widgets.button")
+
+local ListRow = setmetatable({}, { __index = Button })
+ListRow.__index = ListRow
+
+-- Creates a row. opts: parent, x, y, w, h, label, size (font size), selected, onClick(row), z, id.
+function ListRow.new(opts)
+    local R = K.UI.LIST_ROW
+    opts.style = opts.selected and "SELECTED" or "ROW"
+    opts.size = opts.size or R.FONT
+    opts.align, opts.padX, opts.radius = "left", R.PAD, R.RADIUS
+    local self = Button.new(opts)
+    setmetatable(self, ListRow)
+    self.selected = opts.selected and true or false
+    return self
+end
+
+-- Marks the row as the selected one (or not). selected: boolean.
+function ListRow:setSelected(selected)
+    self.selected = selected and true or false
+    self:setStyle(self.selected and "SELECTED" or "ROW")
+end
+
+return ListRow

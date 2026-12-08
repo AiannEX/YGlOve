@@ -30,6 +30,7 @@ end
 -- file name (or nil to ignore it). The first match in scan order wins on duplicates.
 function files.index(dir, keyOf, skipDirs)
     local map = {}
+    -- Scan filter: keeps names the key function recognises. name: file name.
     local paths = files.scan(dir, function(name) return keyOf(name) ~= nil end, skipDirs)
     for _, path in ipairs(paths) do
         local key = keyOf(path:match("([^/]+)$"))

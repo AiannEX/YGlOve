@@ -11,14 +11,17 @@ local bit = require("bit")
 local Autopilot = {}
 Autopilot.__index = Autopilot
 
+-- Creates an autopilot that answers core requests. style: "random" (random legal choices) or anything else (always the first/safest choice); seed: random seed.
 function Autopilot.new(style, seed)
     return setmetatable({ style = style or "random", rng = love and love.math.newRandomGenerator(seed or 1) }, Autopilot)
 end
 
+-- Random integer from 1 to n using the autopilot's own generator. n: upper bound.
 function Autopilot:random(n)
     return self.rng:random(n)
 end
 
+-- Zero-based indices 0..count-1. count: how many.
 local function firstIndices(count)
     local out = {}
     for i = 1, count do out[i] = i - 1 end
@@ -43,6 +46,7 @@ local function choosePlaces(request)
     return places
 end
 
+-- Lowest `count` set bits of a mask, as a number. mask: available bits; count: how many to take.
 local function lowestBits(mask, count)
     local out, taken = 0, 0
     for i = 0, 31 do
@@ -57,8 +61,10 @@ end
 
 local handlers = {}
 
+-- Autopilot answer for an idle command request: picks a summon / set / activate / phase change. self: the autopilot (style, rng); q: the request.
 function handlers.idle(self, q)
     local choices = {}
+    -- Adds every item of a category as a possible choice. category: command category number; items: the commands the core offered.
     local function add(category, items)
         for i = 1, #items do choices[#choices + 1] = { category, i - 1 } end
     end
@@ -73,6 +79,7 @@ function handlers.idle(self, q)
     return P.command(pick[1], pick[2])
 end
 
+-- Autopilot answer for a battle command request: attack, activate or end the battle phase. self: the autopilot (style, rng); q: the request.
 function handlers.battle(self, q)
     local choices = {}
     if self.style == "random" then
@@ -85,21 +92,27 @@ function handlers.battle(self, q)
     return P.command(pick[1], pick[2])
 end
 
+-- Autopilot answer for an effect yes/no question (random or no).
 function handlers.effectyn(self) return P.integer(self.style == "random" and self:random(2) - 1 or 0) end
+-- Autopilot answer for a yes/no question (random or no).
 function handlers.yesno(self) return P.integer(self.style == "random" and self:random(2) - 1 or 0) end
+-- Autopilot answer for an option list: the first option.
 function handlers.option() return P.integer(0) end
 
+-- Autopilot answer for a card selection: the first cards (or nothing when allowed). self: the autopilot (style, rng); q: the request.
 function handlers.card(_, q)
     if q.min == 0 and q.cancelable then return P.cards({}) end
     return P.cards(firstIndices(math.max(q.min, 1)))
 end
 
+-- Autopilot answer for a card deselection: finish when possible, otherwise deselect the first card. self: the autopilot (style, rng); q: the request.
 function handlers.unselect(_, q)
     if q.finishable then return P.unselect(nil) end
     if #q.cards > 0 then return P.unselect(0) end
     return P.unselect(nil)
 end
 
+-- Autopilot answer for a tribute selection: takes cards until the tribute value is enough. self: the autopilot (style, rng); q: the request.
 function handlers.tribute(_, q)
     local picked, total = {}, 0
     for i, card in ipairs(q.cards) do
@@ -110,15 +123,18 @@ function handlers.tribute(_, q)
     return P.cards(picked)
 end
 
+-- Autopilot answer for a chain request: random decline or accept. self: the autopilot (style, rng); q: the request.
 function handlers.chain(self, q)
     if q.forced then return P.integer(0) end
     if self.style == "random" and self:random(3) == 1 then return P.integer(0) end
     return P.integer(-1)
 end
 
+-- Autopilot answer for a zone request: the first free zones.
 function handlers.place(_, q) return P.places(choosePlaces(q)) end
 handlers.disfield = handlers.place
 
+-- Autopilot answer for a position choice: the first allowed position. self: the autopilot (style, rng); q: the request.
 function handlers.position(_, q)
     for _, pos in ipairs({ 1, 4, 8, 2 }) do
         if bit.band(q.positions, pos) ~= 0 then return P.integer(pos) end
@@ -126,6 +142,7 @@ function handlers.position(_, q)
     return P.integer(1)
 end
 
+-- Autopilot answer for removing counters: takes them from the first cards. self: the autopilot (style, rng); q: the request.
 function handlers.counter(_, q)
     local counts, remaining = {}, q.count
     for i, card in ipairs(q.cards) do
@@ -136,6 +153,7 @@ function handlers.counter(_, q)
     return P.counters(counts)
 end
 
+-- Autopilot answer for a sum selection: a combination found by sum.find. self: the autopilot (style, rng); q: the request.
 function handlers.sum(_, q)
     local chosen = sum.find(q) or {}
     local zeroBased = {}
@@ -143,14 +161,20 @@ function handlers.sum(_, q)
     return P.cards(zeroBased)
 end
 
+-- Autopilot answer for sorting cards: keep the default order.
 function handlers.sort() return P.order(nil) end
 handlers.sortchain = handlers.sort
 
+-- Autopilot answer for a type declaration: the lowest available bits.
 function handlers.race(_, q) return P.u64(lowestBits(q.available, q.count)) end
+-- Autopilot answer for an attribute declaration: the lowest available bits.
 function handlers.attribute(_, q) return P.u32(lowestBits(q.available, q.count)) end
+-- Autopilot answer for a number choice: the first number.
 function handlers.number() return P.integer(0) end
+-- Autopilot answer for rock-paper-scissors: random.
 function handlers.rps(self) return P.integer(self:random(3)) end
 
+-- Autopilot answer for a card name declaration: the first declarable card. self: the autopilot (style, rng); q: the request.
 function handlers.announce(_, q)
     for _, card in ipairs(db.searchByName("", 3000)) do
         if announce.isDeclarable(card, q.opcodes) then return P.integer(card.code) end
@@ -158,6 +182,7 @@ function handlers.announce(_, q)
     return P.integer(0)
 end
 
+-- Answers a core request. request: decoded request table (has .kind); returns the response bytes. Errors for unknown kinds.
 function Autopilot:respond(request)
     local handler = handlers[request.kind]
     if not handler then error("no autopilot handler for request kind " .. tostring(request.kind)) end
