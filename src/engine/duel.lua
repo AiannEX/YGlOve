@@ -96,13 +96,17 @@ local cardReaderDone = ffi.cast("OCG_DataReaderDone", protect(function(_, data)
 end))
 
 -- Scripts are found by file name anywhere under assets/scripts (all subfolders). When the same
--- name exists in several folders, the one closest to the root wins, then alphabetical order.
+-- name exists in several folders, an update layer ("delta*" folder, see files.layers) wins first, then the
+-- one closest to the root, then alphabetical order.
 local scriptIndex
+-- Update layer folders under assets/scripts, relative to the project root (newest first wins).
+local scriptLayers
 
 -- Scans assets/scripts and remembers every .lua file by name (scriptIndex), so card scripts can be found in sub-folders.
 local function indexScripts()
+    scriptLayers = files.layers("assets/scripts").paths
     -- Index filter: keeps only .lua script files, returning the name (or nil to skip). name: file name.
-    scriptIndex = files.index("assets/scripts", function(name)
+    scriptIndex = files.indexLayered("assets/scripts", function(name)
         return name:lower():match("%.lua$") and name or nil
     end)
 end
@@ -122,10 +126,16 @@ end
 -- Finds and reads a card script for the core. name: script name the core asks for (e.g. "c12345.lua" or "utility.lua"); returns the source or nil.
 local function readScript(name)
     local rest = name:gsub("\\", "/"):gsub("^%./", ""):gsub("^script/", "")
-    local contents = readFile(paths.scripts .. "/" .. rest) -- exact relative path first
+    if not scriptIndex then indexScripts() end
+
+    -- exact relative path first: inside each update layer, then in the base folder
+    for _, layer in ipairs(scriptLayers) do
+        local contents = readFile(paths.root .. "/" .. layer .. "/" .. rest)
+        if contents then return contents end
+    end
+    local contents = readFile(paths.scripts .. "/" .. rest)
     if contents then return contents end
 
-    if not scriptIndex then indexScripts() end
     local found = scriptIndex[rest:match("([^/]+)$")]
     return found and readFile(paths.root .. "/" .. found) or nil
 end

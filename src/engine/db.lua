@@ -80,12 +80,14 @@ function db.open(path)
 end
 
 -- Opens every .cdb in a project-relative directory and all of its subfolders
--- (default: assets/cards). Returns how many databases were opened.
+-- (default: assets/cards). Databases in an update layer (a "delta*" folder) are opened first, so their
+-- newer card data (e.g. changed archetype setcodes) wins over the base databases.
+-- Returns how many databases were opened.
 function db.openDirectory(relativeDir)
     relativeDir = (relativeDir or "assets/cards"):gsub("\\", "/"):gsub("/+$", "")
     local count = 0
     -- File filter: true for names ending in .cdb. name: file name.
-    local found = files.scan(relativeDir, function(name) return name:lower():match("%.cdb$") ~= nil end)
+    local found = files.scanLayered(relativeDir, function(name) return name:lower():match("%.cdb$") ~= nil end)
     for _, path in ipairs(found) do
         if db.open(paths.root .. "/" .. path) then count = count + 1 end
     end
