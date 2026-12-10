@@ -1,24 +1,27 @@
 -- Evaluates the opcode filters ocgcore sends with ANNOUNCE_CARD, so a UI can list only
 -- the cards the player is actually allowed to declare.
 local bit = require("bit")
-local C = require("src.engine.constants")
+local Constants = require("src.engine.constants")
 
 local announce = {}
 
 local TWO32 = 4294967296
 
-local function split(n) return n % TWO32, math.floor(n / TWO32) end
+-- Splits a 64-bit number into its low and high 32-bit halves. number: the 64-bit value; returns low, high.
+local function split(number) return number % TWO32, math.floor(number / TWO32) end
 
-local function bitwise(fn, a, b)
-    local al, ah = split(a)
-    local bl, bh = split(b)
-    return (fn(al, bl) % TWO32) + (fn(ah, bh) % TWO32) * TWO32
+-- Applies a 32-bit bit operation to two 64-bit numbers. fn: bit.band/bor/bxor; first, second: the operands; returns the 64-bit result.
+local function bitwise(fn, first, second)
+    local firstLow, firstHigh = split(first)
+    local secondLow, secondHigh = split(second)
+    return (fn(firstLow, secondLow) % TWO32) + (fn(firstHigh, secondHigh) % TWO32) * TWO32
 end
 
-local band = function(a, b) return bitwise(bit.band, a, b) end
+-- 64-bit AND. first, second: the operands.
+local band = function(first, second) return bitwise(bit.band, first, second) end
 
 -- Opcode id = high 32 bits of the 64-bit opcode (all opcodes have 0x40000000 set).
-local OP = {
+local OPCODE_NAMES = {
     [0x40000000] = "add", [0x40000001] = "sub", [0x40000002] = "mul", [0x40000003] = "div",
     [0x40000004] = "and", [0x40000005] = "or", [0x40000006] = "neg", [0x40000007] = "not",
     [0x40000008] = "band", [0x40000009] = "bor", [0x40000010] = "bnot", [0x40000011] = "bxor",
@@ -30,18 +33,21 @@ local OP = {
 
 local MARINE_DOLPHIN, TWINKLE_MOSS = 78734254, 13857930
 
-local function b2n(v) return v and 1 or 0 end
+-- Converts a boolean to 1 or 0. value: any value (truthy = 1).
+local function b2n(value) return value and 1 or 0 end
 
 -- card: db card table; opcodes: array of u64 numbers from the request.
 function announce.isDeclarable(card, opcodes)
     local stack = {}
     local aliases, tokens = false, false
 
+    -- Removes and returns the top value of the opcode stack.
     local function pop() return table.remove(stack) end
-    local function push(v) stack[#stack + 1] = v end
+    -- Pushes a value on the opcode stack. value: the value.
+    local function push(value) stack[#stack + 1] = value end
 
     for _, value in ipairs(opcodes) do
-        local name = value >= 2 ^ 62 and OP[math.floor(value / TWO32)] or nil
+        local name = value >= 2 ^ 62 and OPCODE_NAMES[math.floor(value / TWO32)] or nil
         if not name then
             push(value)
         elseif name == "aliases" then aliases = true
@@ -59,8 +65,8 @@ function announce.isDeclarable(card, opcodes)
                 local wanted = pop()
                 local base, sub = bit.band(wanted, 0xfff), bit.band(wanted, 0xf000)
                 local found = false
-                for _, sc in ipairs(card.setcodes) do
-                    if bit.band(sc, 0xfff) == base and bit.band(sc, 0xf000, sub) == sub then
+                for _, setcode in ipairs(card.setcodes) do
+                    if bit.band(setcode, 0xfff) == base and bit.band(setcode, 0xf000, sub) == sub then
                         found = true
                         break
                     end
@@ -69,8 +75,8 @@ function announce.isDeclarable(card, opcodes)
             end
         elseif name == "neg" or name == "not" or name == "bnot" then
             if #stack >= 1 then
-                local v = pop()
-                if name == "neg" then push(-v) elseif name == "not" then push(b2n(v == 0)) else push(-v - 1) end
+                local value = pop()
+                if name == "neg" then push(-value) elseif name == "not" then push(b2n(value == 0)) else push(-value - 1) end
             end
         elseif #stack >= 2 then
             local rhs, lhs = pop(), pop()
@@ -92,7 +98,7 @@ function announce.isDeclarable(card, opcodes)
     if #stack ~= 1 or stack[1] == 0 then return false end
     if card.code == MARINE_DOLPHIN or card.code == TWINKLE_MOSS then return true end
 
-    local isToken = band(card.type, C.TYPE.MONSTER + C.TYPE.TOKEN) == C.TYPE.MONSTER + C.TYPE.TOKEN
+    local isToken = band(card.type, Constants.TYPE.MONSTER + Constants.TYPE.TOKEN) == Constants.TYPE.MONSTER + Constants.TYPE.TOKEN
     return (aliases or card.alias == 0) and (tokens or not isToken)
 end
 

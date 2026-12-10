@@ -1,0 +1,9 @@
+{
+    "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+    "runtime.version": "LuaJIT",
+    "diagnostics.globals": ["love"],
+    "workspace.library": ["${3rd}/love2d/library", "lib"],
+    "workspace.checkThirdParty": false,
+    "workspace.ignoreDir": ["assets", "api", "native", "themes", ".claude", "lib"],
+    "diagnostics.libraryFiles": "Disable"
+}

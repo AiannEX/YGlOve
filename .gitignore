@@ -47,3 +47,6 @@ api/
 decks/
 To-Do.txt
 Modelfile
+.claude/
+.vscode/
+scripts/

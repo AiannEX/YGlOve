@@ -1,3 +1,4 @@
+-- LÖVE configuration, run before the game starts. t: the configuration table LÖVE passes in (window size, title, modules, ...).
 function love.conf(t)
     t.identity = "yglove"
     t.window.title = "YGlOve"

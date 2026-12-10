@@ -7,6 +7,7 @@ local ydk = require("src.engine.ydk")
 local Lobby = require("src.net.lobby")
 local Autopilot = require("src.game.autopilot")
 
+-- Entry point of the network self-test: runs a duel over the connection layer. steps: max loop iterations (default 600), opts: optional settings table.
 return function(steps, opts)
     steps = steps or 600
     opts = opts or {}
@@ -33,8 +34,9 @@ return function(steps, opts)
     local pilots = { [hostSession] = Autopilot.new("random", 3), [clientSession] = Autopilot.new("random", 5) }
     local leaks, answered, notices = 0, { [hostSession] = 0, [clientSession] = 0 }, 0
 
+    -- Counts cards of the host that the client can see although they should be hidden (hand, face-down cards).
     local function checkPrivacy()
-        local snap = clientSession.snapshot
+        local snap = assert(clientSession.snapshot)
         local hostSeat = hostSession.localPlayer
         for _, card in ipairs(snap.players[hostSeat].hand) do
             if card.code ~= 0 then leaks = leaks + 1 end

@@ -1,72 +1,105 @@
--- Modal dialogs. Every modal exposes: draw(mx, my), mousepressed(x, y, button) -> consumed,
--- optional wheelmoved / textinput / keypressed, and `hoverCode` (for the card info panel).
+-- Modal dialogs built from widgets (Dialog, Label, Button, CardGrid, TextField).
+-- Every modal returned here exposes:
+--   update()        call every frame (refreshes dynamic text/enabled states, hover tracking)
+--   destroy()       removes the dialog from the screen
+--   hoverCode       code of the card under the mouse, for the card info panel (or nil)
+--   wheelmoved(dx, dy)   optional, scrolls card lists
+--   automation()    list of { role, label, enabled, run } actions, used by tests and src/game/uisim.lua
+-- Sizes and colours come from Config.MODAL / Config.COLOR in src/config.lua.
 local bit = require("bit")
-local gfx = require("src.ui.gfx")
+local UI = require("src.ui.ui")
+local Config = require("src.config")
+local Constants = require("src.engine.constants")
 local db = require("src.engine.db")
 local text = require("src.engine.text")
 local announce = require("src.engine.announce")
+local Dialog = require("src.ui.widgets.dialog")
+local Label = require("src.ui.widgets.label")
+local Button = require("src.ui.widgets.button")
+local CardGrid = require("src.ui.widgets.cardgrid")
+local TextField = require("src.ui.widgets.textfield")
 
+---@class Modal
+---@field hoverCode? integer Card under the mouse, for the info panel
+---@field update fun(self: Modal) Call every frame
+---@field destroy fun(self: Modal)
+---@field automation fun(self: Modal): table[]
+---@field wheelmoved? fun(self: Modal, dx: number, dy: number) Scrolls card lists
+
+---Ready-made dialogs. Each returns a Modal.
+---@class ModalsModule
 local Modals = {}
+local MODAL = Config.MODAL
 
-local function dim()
-    love.graphics.setColor(0, 0, 0, 0.62)
-    love.graphics.rectangle("fill", 0, 0, gfx.W, gfx.H)
+-- Common behaviour of every modal object.
+local Modal = {}
+Modal.__index = Modal
+
+-- Creates the shared part of a modal. dialog: the Dialog widget it lives in.
+local function newModal(dialog)
+    return setmetatable({ dialog = dialog, parts = {}, hoverCode = nil }, Modal)
 end
 
-local function wrappedHeight(font, str, width)
-    local _, lines = font:getWrap(str, width)
-    return #lines * font:getHeight()
+-- Per-frame refresh; modals override pieces through self.refresh.
+function Modal:update()
+    if self.refresh then self.refresh() end
 end
+
+-- Removes the dialog from the screen. Safe to call twice.
+function Modal:destroy()
+    if self.dialog then self.dialog:destroy() self.dialog = nil end
+end
+
+-- Mouse wheel over the modal (only card lists scroll).
+function Modal:wheelmoved(_, dy)
+    if self.grid then self.grid:scrollBy(-dy * MODAL.CARD_LIST.SCROLL_STEP) end
+end
+
+-- The actions a test driver can take, as { role, label, enabled, run }.
+function Modal:automation() return self.actions or {} end
 
 ----------------------------------------------------------------------------------------------
 -- Choice: a message and a vertical list of buttons
 ----------------------------------------------------------------------------------------------
 
--- opts: title, text, options = { {label=, value=, enabled=} }, onChoose(value)
+--- opts: title, text (optional message), options = { {label=, value=, enabled=} }, onChoose(value), width
+---@param opts {title?: string, text?: string, options: {label: string, value: any, enabled?: boolean}[], onChoose: fun(value: any), width?: number}
+---@return Modal
 function Modals.choice(opts)
-    local self = { buttons = {} }
-    local width = opts.width or 660
+    local layout = MODAL.CHOICE
+    local width = opts.width or layout.WIDTH
+    local innerW = width - layout.PAD * 2
+    local titleH = math.ceil(UI.lineHeight(layout.TITLE_FONT))
+    local textH = opts.text and math.ceil(UI.wrappedHeight(opts.text, layout.TEXT_FONT, innerW)) or 0
+    local height = layout.EXTRA_HEIGHT + titleH + layout.GAP + (textH > 0 and textH + layout.GAP or 0)
+        + #opts.options * layout.BUTTON_PITCH + layout.PAD_BOTTOM
 
-    function self:draw(mx, my)
-        dim()
-        local tf, bf = gfx.font(30), gfx.font(21)
-        local textH = opts.text and wrappedHeight(bf, opts.text, width - 60) or 0
-        local height = 42 + tf:getHeight() + 21 + (textH > 0 and textH + 21 or 0) + #opts.options * 66 + 27
-        local x, y = (gfx.W - width) / 2, (gfx.H - height) / 2
-        gfx.panel(x, y, width, height, 0.97)
-
-        local cy = y + 27
-        love.graphics.setFont(tf)
-        love.graphics.setColor(1, 0.9, 0.5)
-        love.graphics.printf(opts.title or "", x + 30, cy, width - 60, "center")
-        cy = cy + tf:getHeight() + 21
-        if textH > 0 then
-            love.graphics.setFont(bf)
-            love.graphics.setColor(0.9, 0.9, 0.95)
-            love.graphics.printf(opts.text, x + 30, cy, width - 60, "center")
-            cy = cy + textH + 21
-        end
-
-        self.buttons = {}
-        for i, option in ipairs(opts.options) do
-            local rect = gfx.button(option.label, x + 45, cy, width - 90, 54, option.enabled ~= false, mx, my, 22)
-            rect.option = option
-            self.buttons[i] = rect
-            cy = cy + 66
-        end
+    local dialog = Dialog.new({ w = width, h = height })
+    local self = newModal(dialog)
+    local cursorY = layout.PAD_TOP
+    Label.new({ parent = dialog.panel, x = layout.PAD, y = cursorY, w = innerW, h = titleH, text = opts.title or "",
+        size = layout.TITLE_FONT, color = Config.COLOR.TITLE, align = "center" })
+    cursorY = cursorY + titleH + layout.GAP
+    if textH > 0 then
+        Label.new({ parent = dialog.panel, x = layout.PAD, y = cursorY, w = innerW, h = textH, text = opts.text,
+            size = layout.TEXT_FONT, color = Config.COLOR.TEXT_SOFT, align = "center", wrap = true })
+        cursorY = cursorY + textH + layout.GAP
     end
 
-    function self:mousepressed(x, y, button)
-        if button ~= 1 then return true end
-        for _, rect in ipairs(self.buttons) do
-            if rect.option.enabled ~= false and gfx.inside(rect, x, y) then
-                opts.onChoose(rect.option.value)
-                return true
-            end
-        end
-        return true
+    self.actions = {}
+    for i, option in ipairs(opts.options) do
+        local button = Button.new({
+            parent = dialog.panel, x = layout.BUTTON_INSET, y = cursorY, w = width - layout.BUTTON_INSET * 2, h = layout.BUTTON_H,
+            label = option.label, size = layout.BUTTON_FONT, enabled = option.enabled ~= false,
+            -- Option button click: reports the option's value through opts.onChoose.
+            onClick = function() opts.onChoose(option.value) end,
+        })
+        self.parts[i] = button
+        self.actions[i] = { role = "option", label = option.label, enabled = option.enabled ~= false,
+            -- Test hook: clicks this option's button.
+            run = function() button:click() end }
+        cursorY = cursorY + layout.BUTTON_PITCH
     end
-
     return self
 end
 
@@ -74,123 +107,110 @@ end
 -- Card list: grid of cards with captions, selection state and buttons
 ----------------------------------------------------------------------------------------------
 
--- opts: title, subtitle, items = { {code=, faceDown=, caption=, selected=, enabled=, badge=} },
---       onItem(index), buttons = { {label=, enabled=bool|fn, action=fn} }, closeable (adds Close)
+--- opts: title (string or function), subtitle, items = { {code=, faceDown=, caption=, selected=, enabled=, badge=} },
+---       onItem(index), buttons = { {label=, enabled=bool|fn, action=fn} }, closeable (adds Close), onClose
+---@param opts {title?: string|(fun(): string), subtitle?: string, items: {code: integer, faceDown?: boolean, caption?: string, selected?: boolean, enabled?: boolean, badge?: string}[], onItem?: fun(index: integer), buttons?: {label: string, enabled?: boolean|(fun(): boolean), action: fun()}[], closeable?: boolean, onClose?: fun()}
+---@return Modal
 function Modals.cardList(opts)
-    local self = { scroll = 0, hoverCode = nil, itemRects = {}, buttonRects = {}, items = opts.items }
-    local IW, IH, GAP = 132, 189, 18
+    local layout = MODAL.CARD_LIST
+    local itemW, itemH, GAP, capH = layout.ITEM_W, layout.ITEM_H, layout.GAP, layout.CAPTION_H
+    local panelW = math.min(UI.W - layout.SCREEN_MARGIN, layout.MAX_W)
+    local cols = math.max(1, math.floor((panelW - layout.SIDE_PAD + GAP) / (itemW + GAP)))
+    local rows = math.ceil(#opts.items / cols)
+    local gridH = rows * (itemH + capH + GAP)
+    local viewH = math.min(gridH, UI.H - layout.SCREEN_MARGIN - layout.RESERVED_H)
+    local panelH = layout.HEADER_H + viewH + layout.FOOTER_H
 
-    local function layout()
-        local panelW = math.min(gfx.W - 120, 1350)
-        local cols = math.max(1, math.floor((panelW - 60 + GAP) / (IW + GAP)))
-        local capH = 69
-        local rows = math.ceil(#opts.items / cols)
-        local gridH = rows * (IH + capH + GAP)
-        local viewH = math.min(gridH, gfx.H - 120 - 225)
-        local panelH = 105 + viewH + 105
-        return panelW, panelH, cols, capH, gridH, viewH
+    local dialog = Dialog.new({ w = panelW, h = panelH })
+    local self = newModal(dialog)
+    self.items = opts.items
+    -- Title text: opts.title may be a string or a function returning one. Returns the string.
+    ---@return string
+    local function currentTitle()
+        local title = opts.title
+        if type(title) == "function" then return title() end
+        return title or ""
     end
 
-    function self:draw(mx, my)
-        dim()
-        local panelW, panelH, cols, capH, gridH, viewH = layout()
-        local x, y = (gfx.W - panelW) / 2, (gfx.H - panelH) / 2
-        gfx.panel(x, y, panelW, panelH, 0.97)
+    local title = Label.new({ parent = dialog.panel, x = layout.PAD, y = layout.TITLE_Y, w = panelW - layout.PAD * 2,
+        h = math.ceil(UI.lineHeight(layout.TITLE_FONT)), text = currentTitle(), size = layout.TITLE_FONT,
+        color = Config.COLOR.TITLE, align = "center" })
+    if opts.subtitle then
+        Label.new({ parent = dialog.panel, x = layout.PAD, y = layout.SUBTITLE_Y, w = panelW - layout.PAD * 2,
+            h = math.ceil(UI.lineHeight(layout.SUBTITLE_FONT)), text = opts.subtitle, size = layout.SUBTITLE_FONT,
+            color = Config.COLOR.TEXT_BLURB, align = "center" })
+    end
 
-        love.graphics.setFont(gfx.font(30))
-        love.graphics.setColor(1, 0.9, 0.5)
-        love.graphics.printf(type(opts.title) == "function" and opts.title() or opts.title or "", x + 30, y + 18, panelW - 60, "center")
-        if opts.subtitle then
-            love.graphics.setFont(gfx.font(20))
-            love.graphics.setColor(0.8, 0.85, 0.95)
-            love.graphics.printf(opts.subtitle, x + 30, y + 60, panelW - 60, "center")
+    local gridW = cols * (itemW + GAP) - GAP
+    local startX = layout.CLIP_LEFT + (panelW - layout.SIDE_PAD - gridW) / 2
+    self.grid = CardGrid.new({
+        parent = dialog.panel, x = layout.PAD - layout.CLIP_LEFT, y = layout.GRID_Y - layout.CLIP_TOP,
+        w = panelW - layout.PAD + layout.CLIP_LEFT - layout.CLIP_RIGHT, h = viewH + layout.CLIP_TOP,
+        columns = cols, cardW = itemW, cardH = itemH, pitchX = itemW + GAP, pitchY = itemH + capH + GAP,
+        origin = { x = startX, y = layout.CLIP_TOP }, caption = capH, captionFont = layout.CAPTION_FONT, badgeOffset = layout.BADGE_OFFSET,
+        highlight = opts.onItem and "SELECTABLE" or nil,
+        -- A press on a card of the list: a left click on an enabled card calls opts.onItem(index) after the frame. index: card number; button: mouse button; item: the card entry.
+        onPress = function(index, button, _, _, item)
+            if button == 1 and index and item and item.enabled ~= false and opts.onItem then
+                -- Deferred item pick: reports the chosen index to opts.onItem. index: position of the item.
+                UI.defer(function() opts.onItem(index) end)
+            end
+        end,
+    })
+    self.grid:setItems(opts.items)
+
+    -- buttons
+    local defs = {}
+    for _, button in ipairs(opts.buttons or {}) do defs[#defs + 1] = button end
+    if opts.closeable then defs[#defs + 1] = { label = "Close", action = opts.onClose } end
+    local buttonW, buttonH, bgap = layout.BUTTON_W, layout.BUTTON_H, layout.BUTTON_GAP
+    local total = #defs * buttonW + (#defs - 1) * bgap
+    local buttonX = (panelW - total) / 2
+    self.buttons = {}
+    -- Whether a button definition is enabled now. def: { enabled = boolean | function | nil (= enabled) }.
+    local function enabledOf(def)
+        local enabled = def.enabled
+        if type(enabled) == "function" then enabled = enabled() end
+        if enabled == nil then enabled = true end
+        return enabled
+    end
+    for i, def in ipairs(defs) do
+        self.buttons[i] = Button.new({
+            parent = dialog.panel, x = buttonX + (i - 1) * (buttonW + bgap), y = panelH - layout.BUTTON_FROM_BOTTOM, w = buttonW, h = buttonH,
+            label = def.label, size = layout.BUTTON_FONT, enabled = enabledOf(def),
+            -- Button click: runs the button's action.
+            onClick = function() if def.action then def.action() end end,
+        })
+    end
+
+    -- Per-frame refresh: updates the title, enables/disables buttons, tracks the hovered card.
+    function self.refresh()
+        title:setText(currentTitle())
+        for i, def in ipairs(defs) do self.buttons[i]:setEnabled(enabledOf(def)) end
+        local mx, my = UI.mouse()
+        self.grid:update(mx, my, false)
+        local item = self.grid.hoverIndex and opts.items[self.grid.hoverIndex]
+        self.hoverCode = (item and not item.faceDown) and item.code or nil
+    end
+
+    -- Lists everything a test driver can do: button and card-click actions with { role, label, enabled, run }.
+    function self.automationActions()
+        local out = {}
+        for i, def in ipairs(defs) do
+            out[#out + 1] = { role = (def.label == "Confirm" or def.label == "Finish") and "confirm" or "button",
+                -- Automation hook: clicks the button for this entry (i = button index).
+                label = def.label, enabled = enabledOf(def), run = function() self.buttons[i]:click() end }
         end
-
-        local gx, gy = x + 30, y + 99
-        self.maxScroll = math.max(0, gridH - viewH)
-        self.scroll = math.max(0, math.min(self.scroll, self.maxScroll))
-        local ox, oy, ow, oh = love.graphics.getScissor()
-        local sx, sy = love.graphics.transformPoint(gx - 6, gy - 9)
-        local ex, ey = love.graphics.transformPoint(gx + panelW - 54, gy + viewH)
-        love.graphics.setScissor(sx, sy, ex - sx, ey - sy)
-
-        self.itemRects = {}
-        self.hoverCode = nil
-        local gridW = cols * (IW + GAP) - GAP
-        local startX = gx + (panelW - 60 - gridW) / 2
         for i, item in ipairs(opts.items) do
-            local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
-            local ix = startX + col * (IW + GAP)
-            local iy = gy + row * (IH + capH + GAP) - self.scroll
-            local rect = { x = ix, y = iy, w = IW, h = IH, index = i }
-            if iy + IH + capH > gy and iy < gy + viewH then
-                local enabled = item.enabled ~= false
-                gfx.drawCardAt(item.code, ix + IW / 2, iy + IH / 2, IW, IH, {
-                    faceDown = item.faceDown, dim = not enabled,
-                })
-                if item.selected then
-                    gfx.outline(ix, iy, IW, IH, 0.2, 1, 0.4, 4)
-                elseif enabled and opts.onItem then
-                    gfx.outline(ix, iy, IW, IH, 1, 0.85, 0.2, 2)
-                end
-                if item.badge then gfx.badge(item.badge, ix + 3, iy + 3, 0, 0, 0) end
-                if item.caption then
-                    love.graphics.setFont(gfx.font(16))
-                    love.graphics.setColor(0.9, 0.9, 0.95)
-                    love.graphics.printf(item.caption, ix - 6, iy + IH + 5, IW + 12, "center")
-                end
-                if gfx.inside(rect, mx, my) and my >= gy and my <= gy + viewH then
-                    self.hoverCode = (not item.faceDown) and item.code or nil
-                end
-            end
-            self.itemRects[#self.itemRects + 1] = rect
+            out[#out + 1] = { role = "item", label = item.caption or tostring(item.code),
+                enabled = item.enabled ~= false and opts.onItem ~= nil and not item.selected,
+                -- Test hook: clicks card number i.
+                run = function() opts.onItem(i) end }
         end
-        if ox then love.graphics.setScissor(ox, oy, ow, oh) else love.graphics.setScissor() end
-
-        -- buttons
-        local buttons = opts.buttons or {}
-        if opts.closeable then
-            buttons = { unpack(buttons) }
-            buttons[#buttons + 1] = { label = "Close", action = opts.onClose }
-        end
-        self.buttonRects = {}
-        local bw, bh, gap = 195, 51, 18
-        local total = #buttons * bw + (#buttons - 1) * gap
-        local bx = x + (panelW - total) / 2
-        for i, b in ipairs(buttons) do
-            local enabled = b.enabled
-            if type(enabled) == "function" then enabled = enabled() end
-            if enabled == nil then enabled = true end
-            local rect = gfx.button(b.label, bx + (i - 1) * (bw + gap), y + panelH - 75, bw, bh, enabled, mx, my, 21)
-            rect.button, rect.enabled = b, enabled
-            self.buttonRects[i] = rect
-        end
+        return out
     end
-
-    function self:wheelmoved(_, dy)
-        self.scroll = math.max(0, math.min(self.maxScroll or 0, self.scroll - dy * 60))
-    end
-
-    function self:mousepressed(x, y, button)
-        if button ~= 1 then return true end
-        for _, rect in ipairs(self.buttonRects) do
-            if rect.enabled and gfx.inside(rect, x, y) then
-                rect.button.action()
-                return true
-            end
-        end
-        if opts.onItem then
-            for _, rect in ipairs(self.itemRects) do
-                local item = opts.items[rect.index]
-                if item.enabled ~= false and gfx.inside(rect, x, y) then
-                    opts.onItem(rect.index)
-                    return true
-                end
-            end
-        end
-        return true
-    end
-
+    -- Test hook: returns the actions (see automationActions).
+    self.automation = function() return self.automationActions() end
     return self
 end
 
@@ -198,81 +218,97 @@ end
 -- Bit mask picker (race / attribute announcements)
 ----------------------------------------------------------------------------------------------
 
--- opts: title, entries = { {label=, mask=} }, count, onConfirm(mask)
+--- opts: title, entries = { {label=, mask=} }, count, onConfirm(mask)
+---@param opts {title?: string, entries: {label: string, mask: integer}[], count: integer, onConfirm: fun(mask: integer)}
+---@return Modal
 function Modals.mask(opts)
+    local layout = MODAL.MASK
+    local cols, buttonW, buttonH, gap = layout.COLUMNS, layout.BUTTON_W, layout.BUTTON_H, layout.GAP
+    local rows = math.ceil(#opts.entries / cols)
+    local width = cols * (buttonW + gap) + layout.PAD * 2
+    local height = layout.HEADER_H + rows * (buttonH + gap) + layout.FOOTER_H
+    local dialog = Dialog.new({ w = width, h = height })
+    local self = newModal(dialog)
     local chosen = {}
+
+    -- number of chosen entries / the combined mask
     local function popcount()
-        local n = 0
-        for _ in pairs(chosen) do n = n + 1 end
-        return n
+        local count = 0
+        for _ in pairs(chosen) do count = count + 1 end
+        return count
     end
+    -- Adds up the chosen bit masks. Returns the combined mask.
     local function value()
-        local v = 0
-        for mask in pairs(chosen) do v = v + mask end
-        return v
+        local total = 0
+        for mask in pairs(chosen) do total = total + mask end
+        return total
     end
 
-    local self = { rects = {} }
-    function self:draw(mx, my)
-        dim()
-        local cols, bw, bh, gap = 3, 225, 48, 12
-        local rows = math.ceil(#opts.entries / cols)
-        local width = cols * (bw + gap) + 48
-        local height = 150 + rows * (bh + gap) + 84
-        local x, y = (gfx.W - width) / 2, (gfx.H - height) / 2
-        gfx.panel(x, y, width, height, 0.97)
-        love.graphics.setFont(gfx.font(30))
-        love.graphics.setColor(1, 0.9, 0.5)
-        love.graphics.printf(opts.title, x + 24, y + 21, width - 48, "center")
-        love.graphics.setFont(gfx.font(20))
-        love.graphics.setColor(0.85, 0.9, 1)
-        love.graphics.printf(("Choose %d (%d selected)"):format(opts.count, popcount()), x + 24, y + 66, width - 48, "center")
+    Label.new({ parent = dialog.panel, x = layout.PAD, y = layout.TITLE_Y, w = width - layout.PAD * 2,
+        h = math.ceil(UI.lineHeight(layout.TITLE_FONT)), text = opts.title, size = layout.TITLE_FONT,
+        color = Config.COLOR.TITLE, align = "center" })
+    local hint = Label.new({ parent = dialog.panel, x = layout.PAD, y = layout.HINT_Y, w = width - layout.PAD * 2,
+        h = math.ceil(UI.lineHeight(layout.HINT_FONT)), text = "", size = layout.HINT_FONT,
+        color = Config.COLOR.TEXT_LIGHT, align = "center" })
 
-        self.rects = {}
+    local buttons = {}
+    -- Toggles an entry. mask: the entry's bit.
+    local function toggle(mask)
+        if chosen[mask] then
+            chosen[mask] = nil
+        elseif popcount() < opts.count then
+            chosen[mask] = true
+        elseif opts.count == 1 then
+            chosen = { [mask] = true }
+        end
+    end
+    for i, entry in ipairs(opts.entries) do
+        local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
+        buttons[i] = Button.new({
+            parent = dialog.panel, x = layout.PAD + col * (buttonW + gap), y = layout.GRID_Y + row * (buttonH + gap), w = buttonW, h = buttonH,
+            -- Toggle button click: flips the bit of this entry in the selection. entry.mask: bit to toggle.
+            label = entry.label, size = layout.BUTTON_FONT, onClick = function() toggle(entry.mask) end,
+        })
+    end
+    local confirm = Button.new({
+        parent = dialog.panel, x = (width - layout.CONFIRM_W) / 2, y = height - layout.CONFIRM_FROM_BOTTOM,
+        w = layout.CONFIRM_W, h = layout.CONFIRM_H, label = "Confirm", size = layout.CONFIRM_FONT, enabled = false,
+        -- Confirm button click: reports the chosen mask through opts.onConfirm.
+        onClick = function() opts.onConfirm(value()) end,
+    })
+
+    -- Per-frame refresh: updates the hint text, which entries look chosen, and whether Confirm can be used.
+    function self.refresh()
+        hint:setText(("Choose %d (%d selected)"):format(opts.count, popcount()))
         for i, entry in ipairs(opts.entries) do
-            local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
-            local bx, by = x + 24 + col * (bw + gap), y + 114 + row * (bh + gap)
-            local label = (chosen[entry.mask] and "[x] " or "") .. entry.label
-            local rect = gfx.button(label, bx, by, bw, bh, true, mx, my, 20)
-            if chosen[entry.mask] then gfx.outline(bx, by, bw, bh, 0.2, 1, 0.4, 3) end
-            rect.entry = entry
-            self.rects[#self.rects + 1] = rect
+            buttons[i]:setStyle(chosen[entry.mask] and "SELECTED" or "DEFAULT")
         end
-        local ok = popcount() == opts.count
-        self.confirm = gfx.button("Confirm", x + (width - 210) / 2, y + height - 69, 210, 51, ok, mx, my, 22)
-        self.confirm.enabled = ok
+        confirm:setEnabled(popcount() == opts.count)
     end
+    self.refresh()
 
-    function self:mousepressed(px, py, button)
-        if button ~= 1 then return true end
-        if self.confirm and self.confirm.enabled and gfx.inside(self.confirm, px, py) then
-            opts.onConfirm(value())
-            return true
+    -- Lists the actions a test driver can take: each entry plus Confirm, as { role, label, enabled, run }.
+    self.automation = function()
+        local out = {}
+        for i, entry in ipairs(opts.entries) do
+            -- Automation hook: clicks the toggle button for this entry (i = button index).
+            out[#out + 1] = { role = "item", label = entry.label, enabled = true, run = function() buttons[i]:click() end }
         end
-        for _, rect in ipairs(self.rects) do
-            if gfx.inside(rect, px, py) then
-                local mask = rect.entry.mask
-                if chosen[mask] then
-                    chosen[mask] = nil
-                elseif popcount() < opts.count then
-                    chosen[mask] = true
-                elseif opts.count == 1 then
-                    chosen = { [mask] = true }
-                end
-                return true
-            end
-        end
-        return true
+        -- Automation hook: clicks the Confirm button.
+        out[#out + 1] = { role = "confirm", label = "Confirm", enabled = popcount() == opts.count, run = function() confirm:click() end }
+        return out
     end
-
     return self
 end
 
--- Entries for Modals.mask built from an availability bit mask.
+--- Entries for Modals.mask built from an availability bit mask.
+---@param names {[1]: integer, [2]: string}[] e.g. text.raceNames
+---@param available integer Mask of the allowed choices
+---@return {label: string, mask: integer}[]
 function Modals.maskEntries(names, available)
     local entries = {}
     for _, entry in ipairs(names) do
-        if bit.band(available % 4294967296, entry[1]) ~= 0 then
+        if bit.band(available % Constants.MASK_32, entry[1]) ~= 0 then
             entries[#entries + 1] = { label = entry[2], mask = entry[1] }
         end
     end
@@ -283,77 +319,88 @@ end
 -- Announce a card by name (ANNOUNCE_CARD)
 ----------------------------------------------------------------------------------------------
 
--- opts: opcodes (from the request), onChoose(code)
+--- opts: opcodes (from the request), onChoose(code)
+---@param opts {opcodes: integer[], onChoose: fun(code: integer)}
+---@return Modal
 function Modals.announceCard(opts)
-    local self = { query = "", results = {}, rects = {}, hoverCode = nil }
+    local layout = MODAL.ANNOUNCE
+    local width, height = layout.WIDTH, layout.HEADER_H + layout.MAX_RESULTS * layout.ROW_PITCH + layout.FOOTER_H
+    local dialog = Dialog.new({ w = width, h = height })
+    local self = newModal(dialog)
+    self.query, self.results = "", {}
 
-    local function refresh()
+    Label.new({ parent = dialog.panel, x = layout.TITLE_PAD, y = layout.TITLE_Y, w = width - layout.TITLE_PAD * 2,
+        h = math.ceil(UI.lineHeight(layout.TITLE_FONT)), text = "Declare a card", size = layout.TITLE_FONT,
+        color = Config.COLOR.TITLE, align = "center" })
+
+    local rowButtons = {}
+    -- Re-runs the search for the text in the box and fills the result rows.
+    local function refreshResults()
         self.results = {}
-        if #self.query < 2 then return end
-        for _, card in ipairs(db.searchByName(self.query, 300)) do
-            if announce.isDeclarable(card, opts.opcodes) then
-                self.results[#self.results + 1] = card
-                if #self.results >= 12 then break end
+        if #self.query >= layout.MIN_QUERY then
+            for _, card in ipairs(db.searchByName(self.query, layout.SEARCH_LIMIT)) do
+                if announce.isDeclarable(card, opts.opcodes) then
+                    self.results[#self.results + 1] = card
+                    if #self.results >= layout.MAX_RESULTS then break end
+                end
             end
+        end
+        for i, button in ipairs(rowButtons) do
+            local card = self.results[i]
+            button:setVisible(card ~= nil)
+            if card then button:setLabel(card.name) end
         end
     end
 
-    function self:draw(mx, my)
-        dim()
-        local width, height = 780, 150 + 12 * 45 + 36
-        local x, y = (gfx.W - width) / 2, (gfx.H - height) / 2
-        gfx.panel(x, y, width, height, 0.97)
-        love.graphics.setFont(gfx.font(30))
-        love.graphics.setColor(1, 0.9, 0.5)
-        love.graphics.printf("Declare a card", x + 24, y + 18, width - 48, "center")
+    self.field = TextField.new({
+        parent = dialog.panel, x = layout.PAD, y = layout.INPUT_Y, w = width - layout.PAD * 2, h = layout.INPUT_H, size = layout.INPUT_FONT,
+        placeholder = "Type at least " .. layout.MIN_QUERY .. " letters of the name...",
+        -- The search text changed. query: the new text; the result list is refreshed.
+        onChange = function(query) self.query = query; refreshResults() end,
+    })
+    self.field:focus()
 
-        love.graphics.setColor(0.12, 0.13, 0.18)
-        love.graphics.rectangle("fill", x + 30, y + 69, width - 60, 45, 6, 6)
-        love.graphics.setColor(0.5, 0.55, 0.7)
-        love.graphics.rectangle("line", x + 30, y + 69, width - 60, 45, 6, 6)
-        love.graphics.setFont(gfx.font(22))
-        love.graphics.setColor(1, 1, 1)
-        local shown = self.query ~= "" and self.query or "Type at least 2 letters of the name..."
-        if self.query == "" then love.graphics.setColor(0.5, 0.55, 0.65) end
-        love.graphics.print(shown .. ((love.timer.getTime() % 1 < 0.5 and self.query ~= "") and "|" or ""), x + 42, y + 78)
+    for i = 1, layout.MAX_RESULTS do
+        rowButtons[i] = require("src.ui.widgets.listrow").new({
+            parent = dialog.panel, x = layout.PAD, y = layout.ROWS_Y + (i - 1) * layout.ROW_PITCH, w = width - layout.PAD * 2, h = layout.ROW_H,
+            label = "", size = layout.ROW_FONT,
+            -- A result row was clicked: announces that card. (Row i of the result list.)
+            onClick = function()
+                local card = self.results[i]
+                if card then opts.onChoose(card.code) end
+            end,
+        })
+        rowButtons[i]:setVisible(false)
+    end
 
-        self.rects, self.hoverCode = {}, nil
+    -- Per-frame refresh: shows the result rows and finds the card under the mouse for the info panel.
+    function self.refresh()
+        local hovered
+        local mx, my = UI.mouse()
+        for i, button in ipairs(rowButtons) do
+            local element = button.element
+            if self.results[i] and mx >= element.x and mx <= element.x + element.width and my >= element.y and my <= element.y + element.height then
+                hovered = self.results[i].code
+            end
+        end
+        self.hoverCode = hovered
+    end
+
+    -- Lists the actions a test driver can take: one per result, or a typing action when nothing is found yet.
+    self.automation = function()
+        local out = {}
         for i, card in ipairs(self.results) do
-            local rect = { x = x + 30, y = y + 129 + (i - 1) * 45, w = width - 60, h = 42, card = card }
-            local hovered = gfx.inside(rect, mx, my)
-            love.graphics.setColor(hovered and 0.28 or 0.18, hovered and 0.36 or 0.22, hovered and 0.6 or 0.34)
-            love.graphics.rectangle("fill", rect.x, rect.y, rect.w, rect.h, 6, 6)
-            love.graphics.setColor(1, 1, 1)
-            love.graphics.setFont(gfx.font(21))
-            love.graphics.print(card.name, rect.x + 12, rect.y + 7)
-            if hovered then self.hoverCode = card.code end
-            self.rects[i] = rect
+            -- Automation hook: clicks the result row for this card (i = row index).
+            out[#out + 1] = { role = "item", label = card.name, enabled = true, run = function() rowButtons[i]:click() end }
         end
-    end
-
-    function self:textinput(t)
-        self.query = self.query .. t
-        refresh()
-    end
-
-    function self:keypressed(key)
-        if key == "backspace" then
-            self.query = self.query:sub(1, -2)
-            refresh()
+        if #out == 0 then
+            -- Automation hook: types a search query into the text field and refreshes the results.
+            out[1] = { role = "type", label = "type", enabled = true, run = function()
+                self.query = "a"; self.field:setText("ae"); self.query = "ae"; refreshResults()
+            end }
         end
+        return out
     end
-
-    function self:mousepressed(x, y, button)
-        if button ~= 1 then return true end
-        for _, rect in ipairs(self.rects) do
-            if gfx.inside(rect, x, y) then
-                opts.onChoose(rect.card.code)
-                return true
-            end
-        end
-        return true
-    end
-
     return self
 end
 

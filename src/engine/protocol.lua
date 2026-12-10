@@ -1,11 +1,17 @@
 -- Decoding of ocgcore messages and encoding of responses. Pure Lua (no FFI, no LÖVE).
 -- Message framing: each message is [u32 length][u8 type][payload]; length includes the type byte.
--- Selection requests decode to tables with a `kind` field (see P.decodeRequest);
--- everything else decodes to events with a `name` field (see P.decodeEvent).
+-- Selection requests decode to tables with a `kind` field (see Protocol.decodeRequest);
+-- everything else decodes to events with a `name` field (see Protocol.decodeEvent).
 local bit = require("bit")
-local C = require("src.engine.constants")
+local Constants = require("src.engine.constants")
 
-local P = {}
+---@class ProtocolModule
+---@field u8 fun(value: integer): ResponseBytes
+---@field u16 fun(value: integer): ResponseBytes
+---@field u32 fun(value: integer): ResponseBytes
+---@field i32 fun(value: integer): ResponseBytes
+---@field u64 fun(value: integer): ResponseBytes
+local Protocol = {}
 
 local MSG = {
     RETRY = 1, HINT = 2, WAITING = 3, START = 4, WIN = 5,
@@ -31,13 +37,13 @@ local MSG = {
     CARD_HINT = 160, TAG_SWAP = 161, RELOAD_FIELD = 162, SHOW_HINT = 164, PLAYER_HINT = 165,
     MATCH_KILL = 170, CUSTOM_MSG = 180, REMOVE_CARDS = 190,
 }
-P.MSG = MSG
+Protocol.MSG = MSG
 
 local NAMES = {}
 for name, id in pairs(MSG) do NAMES[id] = "MSG_" .. name end
-P.NAMES = NAMES
+Protocol.NAMES = NAMES
 
-P.HINT = {
+Protocol.HINT = {
     EVENT = 1, MESSAGE = 2, SELECTMSG = 3, OPSELECTED = 4, EFFECT = 5, RACE = 6,
     ATTRIB = 7, CODE = 8, NUMBER = 9, CARD = 10, ZONE = 11,
 }
@@ -49,41 +55,49 @@ P.HINT = {
 local Reader = {}
 Reader.__index = Reader
 
-function P.reader(data)
+-- Creates a reader over a binary message from the core. data: the message bytes.
+function Protocol.reader(data)
     return setmetatable({ s = data, pos = 1 }, Reader)
 end
 
+-- Reads an unsigned 8-bit number.
 function Reader:u8()
-    local v = self.s:byte(self.pos)
-    if not v then error("truncated message", 0) end
+    local value = self.s:byte(self.pos)
+    if not value then error("truncated message", 0) end
     self.pos = self.pos + 1
-    return v
+    return value
 end
 
+-- Reads an unsigned 16-bit number (little endian).
 function Reader:u16()
-    local a, b = self:u8(), self:u8()
-    return a + b * 256
+    local low, high = self:u8(), self:u8()
+    return low + high * 256
 end
 
+-- Reads an unsigned 32-bit number (little endian).
 function Reader:u32()
-    local a, b, c, d = self:u8(), self:u8(), self:u8(), self:u8()
-    return a + b * 256 + c * 65536 + d * 16777216
+    local byte1, byte2, byte3, byte4 = self:u8(), self:u8(), self:u8(), self:u8()
+    return byte1 + byte2 * 256 + byte3 * 65536 + byte4 * 16777216
 end
 
+-- Reads a signed 32-bit number.
 function Reader:i32()
-    local v = self:u32()
-    if v >= 2147483648 then v = v - 4294967296 end
-    return v
+    local value = self:u32()
+    if value >= 2147483648 then value = value - 4294967296 end
+    return value
 end
 
+-- Reads an unsigned 64-bit number (as a Lua number).
 function Reader:u64()
     local lo = self:u32()
     local hi = self:u32()
     return lo + hi * 4294967296
 end
 
-function Reader:skip(n) self.pos = self.pos + n end
+-- Skips bytes. count: how many.
+function Reader:skip(count) self.pos = self.pos + count end
 
+-- Number of bytes left to read.
 function Reader:remaining() return #self.s - self.pos + 1 end
 
 -- loc_info: controller(u8) location(u8) sequence(u32) position(u32)
@@ -94,9 +108,9 @@ function Reader:loc()
 end
 
 -- Shorthand for the 6-byte "code + controller/location/sequence(u8)" form some messages use.
-local function list(r, count, fn)
+local function list(reader, count, fn)
     local out = {}
-    for i = 1, count do out[i] = fn(r, i) end
+    for i = 1, count do out[i] = fn(reader, i) end
     return out
 end
 
@@ -104,7 +118,8 @@ end
 -- Writer (responses)
 ----------------------------------------------------------------------------------------------
 
-local function le(value, bytes)
+-- Little-endian bytes of a number. value: integer; bytes: how many bytes to write.
+local function littleEndian(value, bytes)
     value = value % (2 ^ (8 * bytes))
     local out = {}
     for i = 1, bytes do
@@ -114,55 +129,75 @@ local function le(value, bytes)
     return table.concat(out)
 end
 
-P.u8 = function(v) return le(v, 1) end
-P.u16 = function(v) return le(v, 2) end
-P.u32 = function(v) return le(v, 4) end
-P.i32 = P.u32
-P.u64 = function(v)
-    return le(v % 4294967296, 4) .. le(math.floor(v / 4294967296), 4)
+-- Encodes an unsigned 8-bit response. value: number.
+Protocol.u8 = function(value) return littleEndian(value, 1) end
+-- Encodes an unsigned 16-bit response. value: number.
+Protocol.u16 = function(value) return littleEndian(value, 2) end
+-- Encodes an unsigned 32-bit response. value: number.
+Protocol.u32 = function(value) return littleEndian(value, 4) end
+Protocol.i32 = Protocol.u32
+-- Encodes an unsigned 64-bit response. value: number (e.g. a race mask).
+Protocol.u64 = function(value)
+    return littleEndian(value % 4294967296, 4) .. littleEndian(math.floor(value / 4294967296), 4)
 end
 
 -- Response builders ----------------------------------------------------------------------
 
--- Idle/battle commands: low 16 bits = category, high 16 bits = index.
-function P.command(category, index)
-    return P.i32(category + (index or 0) * 65536)
+--- Idle/battle commands: low 16 bits = category, high 16 bits = index.
+---@param category integer A Constants.CMD.IDLE / Constants.CMD.BATTLE value
+---@param index? integer 0-based position in the request's list for that command
+---@return ResponseBytes
+function Protocol.command(category, index)
+    return Protocol.i32(category + (index or 0) * 65536)
 end
 
-function P.integer(n) return P.i32(n) end
+--- Encodes a signed integer response (choices, yes/no). count: number.
+---@param count integer
+---@return ResponseBytes
+function Protocol.integer(count) return Protocol.i32(count) end
 
--- SELECT_CARD / SELECT_TRIBUTE / SELECT_SUM: array of 0-based indices, or nil to cancel.
-function P.cards(indices)
-    if not indices then return P.i32(-1) end
-    local out = { P.i32(0), P.u32(#indices) }
-    for _, index in ipairs(indices) do out[#out + 1] = P.u32(index) end
+--- SELECT_CARD / SELECT_TRIBUTE / SELECT_SUM: array of 0-based indices, or nil to cancel.
+---@param indices integer[]|nil 0-based indices into request.cards; nil cancels
+---@return ResponseBytes
+function Protocol.cards(indices)
+    if not indices then return Protocol.i32(-1) end
+    local out = { Protocol.i32(0), Protocol.u32(#indices) }
+    for _, index in ipairs(indices) do out[#out + 1] = Protocol.u32(index) end
     return table.concat(out)
 end
 
--- SELECT_UNSELECT_CARD: pick a single entry (0-based, selectable first then unselectable) or finish.
-function P.unselect(index)
-    if not index then return P.i32(-1) end
-    return P.i32(1) .. P.i32(index)
+--- SELECT_UNSELECT_CARD: pick a single entry (0-based, selectable first then unselectable) or finish.
+---@param index integer|nil 0-based; nil finishes
+---@return ResponseBytes
+function Protocol.unselect(index)
+    if not index then return Protocol.i32(-1) end
+    return Protocol.i32(1) .. Protocol.i32(index)
 end
 
--- SELECT_PLACE / SELECT_DISFIELD: array of { player, location, sequence }.
-function P.places(places)
+--- SELECT_PLACE / SELECT_DISFIELD: array of { player, location, sequence }.
+---@param places {player: PlayerIndex, location: integer, sequence: integer}[]
+---@return ResponseBytes
+function Protocol.places(places)
     local out = {}
-    for _, p in ipairs(places) do
-        out[#out + 1] = string.char(p.player, p.location, p.sequence)
+    for _, place in ipairs(places) do
+        out[#out + 1] = string.char(place.player, place.location, place.sequence)
     end
     return table.concat(out)
 end
 
--- SELECT_COUNTER: one int16 per card.
-function P.counters(counts)
+--- SELECT_COUNTER: one int16 per card.
+---@param counts integer[] One count per card of the request
+---@return ResponseBytes
+function Protocol.counters(counts)
     local out = {}
-    for i, n in ipairs(counts) do out[i] = P.u16(n) end
+    for i, count in ipairs(counts) do out[i] = Protocol.u16(count) end
     return table.concat(out)
 end
 
--- SORT_CARD / SORT_CHAIN: array of 0-based indices, or nil for the default order.
-function P.order(indices)
+--- SORT_CARD / SORT_CHAIN: array of 0-based indices, or nil for the default order.
+---@param indices integer[]|nil 0-based; nil keeps the default order
+---@return ResponseBytes
+function Protocol.order(indices)
     if not indices then return string.char(255) end
     local out = {}
     for i, index in ipairs(indices) do out[i] = string.char(index) end
@@ -173,12 +208,12 @@ end
 -- Framing
 ----------------------------------------------------------------------------------------------
 
--- Splits a raw buffer into { type = n, data = payload } entries.
-function P.split(raw)
+-- Splits a raw buffer into { type = count, data = payload } entries.
+function Protocol.split(raw)
     local messages, pos = {}, 1
     while pos + 3 <= #raw do
-        local r = P.reader(raw:sub(pos, pos + 3))
-        local length = r:u32()
+        local reader = Protocol.reader(raw:sub(pos, pos + 3))
+        local length = reader:u32()
         if length == 0 or pos + 3 + length > #raw then break end
         messages[#messages + 1] = {
             type = raw:byte(pos + 4),
@@ -193,24 +228,28 @@ end
 -- Requests (messages that need a response)
 ----------------------------------------------------------------------------------------------
 
-local function simpleCard(r)
-    return { code = r:u32(), controller = r:u8(), location = r:u8(), sequence = r:u32() }
+-- Reads a card entry: code, controller, location, sequence (32-bit). reader: the message reader.
+local function simpleCard(reader)
+    return { code = reader:u32(), controller = reader:u8(), location = reader:u8(), sequence = reader:u32() }
 end
 
-local function seqByteCard(r)
-    return { code = r:u32(), controller = r:u8(), location = r:u8(), sequence = r:u8() }
+-- Reads a card entry whose sequence is one byte. reader: the message reader.
+local function seqByteCard(reader)
+    return { code = reader:u32(), controller = reader:u8(), location = reader:u8(), sequence = reader:u8() }
 end
 
-local function effectCard(r)
-    local c = simpleCard(r)
-    c.desc = r:u64()
-    c.mode = r:u8()
-    return c
+-- Reads a card entry that also has the effect description and mode (chain / activation choices). reader: the message reader.
+local function effectCard(reader)
+    local card = simpleCard(reader)
+    card.desc = reader:u64()
+    card.mode = reader:u8()
+    return card
 end
 
-local function locCard(r)
-    local code = r:u32()
-    local loc = r:loc()
+-- Reads a card entry written as code + location info. reader: the message reader.
+local function locCard(reader)
+    local code = reader:u32()
+    local loc = reader:loc()
     return {
         code = code, controller = loc.controller, location = loc.location,
         sequence = loc.sequence, position = loc.position,
@@ -219,177 +258,212 @@ end
 
 local REQUESTS = {}
 
-REQUESTS[MSG.SELECT_IDLECMD] = function(r)
-    local q = { kind = "idle", player = r:u8() }
-    q.summon = list(r, r:u32(), simpleCard)
-    q.spsummon = list(r, r:u32(), simpleCard)
-    q.reposition = list(r, r:u32(), seqByteCard)
-    q.mset = list(r, r:u32(), simpleCard)
-    q.sset = list(r, r:u32(), simpleCard)
-    q.activate = list(r, r:u32(), effectCard)
-    q.toBattle = r:u8() ~= 0
-    q.toEnd = r:u8() ~= 0
-    q.canShuffle = r:u8() ~= 0
-    return q
+-- Decodes SELECT_IDLECMD (the Main Phase action menu): summonable, special-summonable, repositionable, settable and activatable cards plus phase-change flags.
+REQUESTS[MSG.SELECT_IDLECMD] = function(reader)
+    local request = { kind = "idle", player = reader:u8() }
+    request.summon = list(reader, reader:u32(), simpleCard)
+    request.spsummon = list(reader, reader:u32(), simpleCard)
+    request.reposition = list(reader, reader:u32(), seqByteCard)
+    request.mset = list(reader, reader:u32(), simpleCard)
+    request.sset = list(reader, reader:u32(), simpleCard)
+    request.activate = list(reader, reader:u32(), effectCard)
+    request.toBattle = reader:u8() ~= 0
+    request.toEnd = reader:u8() ~= 0
+    request.canShuffle = reader:u8() ~= 0
+    return request
 end
 
-REQUESTS[MSG.SELECT_BATTLECMD] = function(r)
-    local q = { kind = "battle", player = r:u8() }
-    q.activate = list(r, r:u32(), effectCard)
-    q.attack = list(r, r:u32(), function(rr)
-        local c = seqByteCard(rr)
-        c.direct = rr:u8() ~= 0
-        return c
+-- Decodes SELECT_BATTLECMD: cards that can activate effects, cards that can attack, and whether Main Phase 2 / End Phase can be entered.
+REQUESTS[MSG.SELECT_BATTLECMD] = function(reader)
+    local request = { kind = "battle", player = reader:u8() }
+    request.activate = list(reader, reader:u32(), effectCard)
+    -- Row reader for an attacker: card location plus whether it can attack directly. rowReader: the message reader.
+    request.attack = list(reader, reader:u32(), function(rowReader)
+        local card = seqByteCard(rowReader)
+        card.direct = rowReader:u8() ~= 0
+        return card
     end)
-    q.toMain2 = r:u8() ~= 0
-    q.toEnd = r:u8() ~= 0
-    return q
+    request.toMain2 = reader:u8() ~= 0
+    request.toEnd = reader:u8() ~= 0
+    return request
 end
 
-REQUESTS[MSG.SELECT_EFFECTYN] = function(r)
-    local q = { kind = "effectyn", player = r:u8() }
-    q.code = r:u32()
-    q.loc = r:loc()
-    q.desc = r:u64()
-    return q
+-- Decodes SELECT_EFFECTYN: asks whether to activate an effect of a card (code, location, description).
+REQUESTS[MSG.SELECT_EFFECTYN] = function(reader)
+    local request = { kind = "effectyn", player = reader:u8() }
+    request.code = reader:u32()
+    request.loc = reader:loc()
+    request.desc = reader:u64()
+    return request
 end
 
-REQUESTS[MSG.SELECT_YESNO] = function(r)
-    return { kind = "yesno", player = r:u8(), desc = r:u64() }
+-- Decodes SELECT_YESNO: a plain yes/no question identified by a description id.
+REQUESTS[MSG.SELECT_YESNO] = function(reader)
+    return { kind = "yesno", player = reader:u8(), desc = reader:u64() }
 end
 
-REQUESTS[MSG.SELECT_OPTION] = function(r)
-    local q = { kind = "option", player = r:u8() }
-    q.options = list(r, r:u8(), function(rr) return rr:u64() end)
-    return q
+-- Decodes SELECT_OPTION: a list of description ids to choose one from.
+REQUESTS[MSG.SELECT_OPTION] = function(reader)
+    local request = { kind = "option", player = reader:u8() }
+    -- Row reader for a list of 64-bit values. rowReader: the message reader.
+    request.options = list(reader, reader:u8(), function(rowReader) return rowReader:u64() end)
+    return request
 end
 
-REQUESTS[MSG.SELECT_CARD] = function(r)
-    local q = { kind = "card", player = r:u8(), cancelable = r:u8() ~= 0 }
-    q.min, q.max = r:u32(), r:u32()
-    q.cards = list(r, r:u32(), locCard)
-    return q
+-- Decodes SELECT_CARD: choose min..max cards from a list (optionally cancelable).
+REQUESTS[MSG.SELECT_CARD] = function(reader)
+    local request = { kind = "card", player = reader:u8(), cancelable = reader:u8() ~= 0 }
+    request.min, request.max = reader:u32(), reader:u32()
+    request.cards = list(reader, reader:u32(), locCard)
+    return request
 end
 
-REQUESTS[MSG.SELECT_UNSELECT_CARD] = function(r)
-    local q = { kind = "unselect", player = r:u8() }
-    q.finishable = r:u8() ~= 0
-    q.cancelable = r:u8() ~= 0
-    q.min, q.max = r:u32(), r:u32()
-    q.cards = list(r, r:u32(), locCard)
-    q.selected = list(r, r:u32(), locCard)
-    return q
+-- Decodes SELECT_UNSELECT_CARD: step-wise card selection with selectable and already-selected lists.
+REQUESTS[MSG.SELECT_UNSELECT_CARD] = function(reader)
+    local request = { kind = "unselect", player = reader:u8() }
+    request.finishable = reader:u8() ~= 0
+    request.cancelable = reader:u8() ~= 0
+    request.min, request.max = reader:u32(), reader:u32()
+    request.cards = list(reader, reader:u32(), locCard)
+    request.selected = list(reader, reader:u32(), locCard)
+    return request
 end
 
-REQUESTS[MSG.SELECT_CHAIN] = function(r)
-    local q = { kind = "chain", player = r:u8() }
-    q.specialCount = r:u8()
-    q.forced = r:u8() ~= 0
-    q.hintTiming = r:u32()
-    q.hintTimingOpponent = r:u32()
-    q.chains = list(r, r:u32(), function(rr)
-        local c = locCard(rr)
-        c.desc = rr:u64()
-        c.mode = rr:u8()
-        return c
+-- Decodes SELECT_CHAIN: the chain-window prompt listing cards that can respond, plus forced-chain info.
+REQUESTS[MSG.SELECT_CHAIN] = function(reader)
+    local request = { kind = "chain", player = reader:u8() }
+    request.specialCount = reader:u8()
+    request.forced = reader:u8() ~= 0
+    request.hintTiming = reader:u32()
+    request.hintTimingOpponent = reader:u32()
+    -- Row reader for a chainable card: location, effect description id and flags. rowReader: the message reader.
+    request.chains = list(reader, reader:u32(), function(rowReader)
+        local card = locCard(rowReader)
+        card.desc = rowReader:u64()
+        card.mode = rowReader:u8()
+        return card
     end)
-    return q
+    return request
 end
 
+-- Makes a reader function for a zone-selection request. kind: request name stored in the result.
 local function placeRequest(kind)
-    return function(r)
-        return { kind = kind, player = r:u8(), count = r:u8(), flag = r:u32() }
+    -- Returned reader decodes a zone-selection request (player, count, zone bitmask). reader: the message reader.
+    return function(reader)
+        return { kind = kind, player = reader:u8(), count = reader:u8(), flag = reader:u32() }
     end
 end
 REQUESTS[MSG.SELECT_PLACE] = placeRequest("place")
 REQUESTS[MSG.SELECT_DISFIELD] = placeRequest("disfield")
 
-REQUESTS[MSG.SELECT_POSITION] = function(r)
-    return { kind = "position", player = r:u8(), code = r:u32(), positions = r:u8() }
+-- Decodes SELECT_POSITION: which battle positions a card may be summoned in (bitmask).
+REQUESTS[MSG.SELECT_POSITION] = function(reader)
+    return { kind = "position", player = reader:u8(), code = reader:u32(), positions = reader:u8() }
 end
 
-REQUESTS[MSG.SELECT_TRIBUTE] = function(r)
-    local q = { kind = "tribute", player = r:u8(), cancelable = r:u8() ~= 0 }
-    q.min, q.max = r:u32(), r:u32()
-    q.cards = list(r, r:u32(), function(rr)
-        local c = simpleCard(rr)
-        c.releaseParam = rr:u8()
-        return c
+-- Decodes SELECT_TRIBUTE: choose tributes (min..max) with each card's release value.
+REQUESTS[MSG.SELECT_TRIBUTE] = function(reader)
+    local request = { kind = "tribute", player = reader:u8(), cancelable = reader:u8() ~= 0 }
+    request.min, request.max = reader:u32(), reader:u32()
+    -- Row reader for a tribute candidate: card entry plus its release parameter. rowReader: the message reader.
+    request.cards = list(reader, reader:u32(), function(rowReader)
+        local card = simpleCard(rowReader)
+        card.releaseParam = rowReader:u8()
+        return card
     end)
-    return q
+    return request
 end
 
-REQUESTS[MSG.SELECT_COUNTER] = function(r)
-    local q = { kind = "counter", player = r:u8(), counterType = r:u16(), count = r:u16() }
-    q.cards = list(r, r:u32(), function(rr)
+-- Decodes SELECT_COUNTER: distribute counters of one type over a list of cards.
+REQUESTS[MSG.SELECT_COUNTER] = function(reader)
+    local request = { kind = "counter", player = reader:u8(), counterType = reader:u16(), count = reader:u16() }
+    -- Row reader for a counter candidate: card location plus how many counters it holds. rowReader: the message reader.
+    request.cards = list(reader, reader:u32(), function(rowReader)
         return {
-            code = rr:u32(), controller = rr:u8(), location = rr:u8(),
-            sequence = rr:u8(), counters = rr:u16(),
+            code = rowReader:u32(), controller = rowReader:u8(), location = rowReader:u8(),
+            sequence = rowReader:u8(), counters = rowReader:u16(),
         }
     end)
-    return q
+    return request
 end
 
-REQUESTS[MSG.SELECT_SUM] = function(r)
-    local q = { kind = "sum", player = r:u8() }
-    q.exact = r:u8() == 0 -- 0: sum must hit `acc` exactly, 1: reach at least `acc`
-    q.acc = r:u32()
-    q.min, q.max = r:u32(), r:u32()
-    local function sumCard(rr)
-        local c = locCard(rr)
-        c.param = rr:u32()
-        return c
+-- Decodes SELECT_SUM: choose cards whose values add up to a target (exactly or at least).
+REQUESTS[MSG.SELECT_SUM] = function(reader)
+    local request = { kind = "sum", player = reader:u8() }
+    request.exact = reader:u8() == 0 -- 0: sum must hit `acc` exactly, 1: reach at least `acc`
+    request.acc = reader:u32()
+    request.min, request.max = reader:u32(), reader:u32()
+    -- Reads a card of a sum request (location card plus its sum parameter). rowReader: the message reader.
+    local function sumCard(rowReader)
+        local card = locCard(rowReader)
+        card.param = rowReader:u32()
+        return card
     end
-    q.mustSelect = list(r, r:u32(), sumCard)
-    q.cards = list(r, r:u32(), sumCard)
-    return q
+    request.mustSelect = list(reader, reader:u32(), sumCard)
+    request.cards = list(reader, reader:u32(), sumCard)
+    return request
 end
 
+-- Makes a reader function for a sort-cards request. kind: request name stored in the result.
 local function sortRequest(kind)
-    return function(r)
-        local q = { kind = kind, player = r:u8() }
-        q.cards = list(r, r:u32(), function(rr)
-            return { code = rr:u32(), controller = rr:u8(), location = rr:u32(), sequence = rr:u32() }
+    -- Returned reader decodes a sort-cards request (order a list of cards). reader: the message reader.
+    return function(reader)
+        local request = { kind = kind, player = reader:u8() }
+        -- Row reader for a card to be sorted: code and full location. rowReader: the message reader.
+        request.cards = list(reader, reader:u32(), function(rowReader)
+            return { code = rowReader:u32(), controller = rowReader:u8(), location = rowReader:u32(), sequence = rowReader:u32() }
         end)
-        return q
+        return request
     end
 end
 REQUESTS[MSG.SORT_CARD] = sortRequest("sort")
 REQUESTS[MSG.SORT_CHAIN] = sortRequest("sortchain")
 
-REQUESTS[MSG.ANNOUNCE_RACE] = function(r)
-    return { kind = "race", player = r:u8(), count = r:u8(), available = r:u64() }
+-- Decodes ANNOUNCE_RACE: declare one or more monster races from an availability bitmask.
+REQUESTS[MSG.ANNOUNCE_RACE] = function(reader)
+    return { kind = "race", player = reader:u8(), count = reader:u8(), available = reader:u64() }
 end
 
-REQUESTS[MSG.ANNOUNCE_ATTRIB] = function(r)
-    return { kind = "attribute", player = r:u8(), count = r:u8(), available = r:u32() }
+-- Decodes ANNOUNCE_ATTRIB: declare one or more attributes from an availability bitmask.
+REQUESTS[MSG.ANNOUNCE_ATTRIB] = function(reader)
+    return { kind = "attribute", player = reader:u8(), count = reader:u8(), available = reader:u32() }
 end
 
-REQUESTS[MSG.ANNOUNCE_NUMBER] = function(r)
-    local q = { kind = "number", player = r:u8() }
-    q.options = list(r, r:u8(), function(rr) return rr:u64() end)
-    return q
+-- Decodes ANNOUNCE_NUMBER: pick a number from a list of options.
+REQUESTS[MSG.ANNOUNCE_NUMBER] = function(reader)
+    local request = { kind = "number", player = reader:u8() }
+    -- Row reader for a list of 64-bit values. rowReader: the message reader.
+    request.options = list(reader, reader:u8(), function(rowReader) return rowReader:u64() end)
+    return request
 end
 
-REQUESTS[MSG.ANNOUNCE_CARD] = function(r)
-    local q = { kind = "announce", player = r:u8() }
-    q.opcodes = list(r, r:u8(), function(rr) return rr:u64() end)
-    return q
+-- Decodes ANNOUNCE_CARD: declare a card name, filtered by an opcode program.
+REQUESTS[MSG.ANNOUNCE_CARD] = function(reader)
+    local request = { kind = "announce", player = reader:u8() }
+    -- Row reader for one opcode of the declare-card filter. rowReader: the message reader.
+    request.opcodes = list(reader, reader:u8(), function(rowReader) return rowReader:u64() end)
+    return request
 end
 
-REQUESTS[MSG.ROCK_PAPER_SCISSORS] = function(r)
-    return { kind = "rps", player = r:u8() }
+-- Decodes ROCK_PAPER_SCISSORS: the player must pick a hand.
+REQUESTS[MSG.ROCK_PAPER_SCISSORS] = function(reader)
+    return { kind = "rps", player = reader:u8() }
 end
 
-function P.isRequest(msgType)
+--- True when a core message is one that needs an answer from the player. msgType: message id.
+---@param msgType integer
+---@return boolean
+function Protocol.isRequest(msgType)
     return REQUESTS[msgType] ~= nil
 end
 
--- Decodes a request message ({type, data}); returns nil if it is not a request.
-function P.decodeRequest(message)
+--- Decodes a request message ({type, data}); returns nil if it is not a request.
+---@param message {type: integer, data: string}
+---@return Request|nil
+function Protocol.decodeRequest(message)
     local decoder = REQUESTS[message.type]
     if not decoder then return nil end
-    local request = decoder(P.reader(message.data))
+    local request = decoder(Protocol.reader(message.data))
     request.msgType = message.type
     return request
 end
@@ -400,87 +474,110 @@ end
 
 local EVENTS = {}
 
-EVENTS[MSG.HINT] = function(r) return { hintType = r:u8(), player = r:u8(), data = r:u64() } end
-EVENTS[MSG.WIN] = function(r) return { player = r:u8(), reason = r:u8() } end
-EVENTS[MSG.NEW_TURN] = function(r) return { player = r:u8() } end
-EVENTS[MSG.NEW_PHASE] = function(r) return { phase = r:u16() } end
+-- Decodes MSG_HINT: a hint message (type, player, data).
+EVENTS[MSG.HINT] = function(reader) return { hintType = reader:u8(), player = reader:u8(), data = reader:u64() } end
+-- Decodes MSG_WIN: the winning player and the reason code.
+EVENTS[MSG.WIN] = function(reader) return { player = reader:u8(), reason = reader:u8() } end
+-- Decodes MSG_NEW_TURN: the player whose turn starts.
+EVENTS[MSG.NEW_TURN] = function(reader) return { player = reader:u8() } end
+-- Decodes MSG_NEW_PHASE: the phase that begins.
+EVENTS[MSG.NEW_PHASE] = function(reader) return { phase = reader:u16() } end
 
-EVENTS[MSG.DRAW] = function(r)
-    local e = { player = r:u8() }
-    e.cards = list(r, r:u32(), function(rr) return { code = rr:u32(), position = rr:u32() } end)
-    return e
+-- Decodes MSG_DRAW: the drawing player and the list of drawn cards.
+EVENTS[MSG.DRAW] = function(reader)
+    local event = { player = reader:u8() }
+    -- Row reader for a drawn card: code and position. rowReader: the message reader.
+    event.cards = list(reader, reader:u32(), function(rowReader) return { code = rowReader:u32(), position = rowReader:u32() } end)
+    return event
 end
 
 for _, id in ipairs({ MSG.DAMAGE, MSG.RECOVER, MSG.PAY_LPCOST }) do
-    EVENTS[id] = function(r) return { player = r:u8(), amount = r:u32() } end
+    -- Decodes damage / recover / pay-LP events: player and amount.
+    EVENTS[id] = function(reader) return { player = reader:u8(), amount = reader:u32() } end
 end
-EVENTS[MSG.LPUPDATE] = function(r) return { player = r:u8(), lp = r:u32() } end
+-- Decodes MSG_LPUPDATE: a player's new life points.
+EVENTS[MSG.LPUPDATE] = function(reader) return { player = reader:u8(), lp = reader:u32() } end
 
-EVENTS[MSG.MOVE] = function(r)
-    return { code = r:u32(), from = r:loc(), to = r:loc(), reason = r:u32() }
+-- Decodes MSG_MOVE: a card moving from one location to another with a reason.
+EVENTS[MSG.MOVE] = function(reader)
+    return { code = reader:u32(), from = reader:loc(), to = reader:loc(), reason = reader:u32() }
 end
 
-EVENTS[MSG.POS_CHANGE] = function(r)
+-- Decodes MSG_POS_CHANGE: a card's battle position changing.
+EVENTS[MSG.POS_CHANGE] = function(reader)
     return {
-        code = r:u32(), controller = r:u8(), location = r:u8(), sequence = r:u8(),
-        previousPosition = r:u8(), position = r:u8(),
+        code = reader:u32(), controller = reader:u8(), location = reader:u8(), sequence = reader:u8(),
+        previousPosition = reader:u8(), position = reader:u8(),
     }
 end
 
 for _, id in ipairs({ MSG.SET, MSG.SUMMONING, MSG.SPSUMMONING, MSG.FLIPSUMMONING }) do
-    EVENTS[id] = function(r) return { code = r:u32(), loc = r:loc() } end
+    -- Decodes set / summoning / special-summoning / flip-summoning events: card code and location.
+    EVENTS[id] = function(reader) return { code = reader:u32(), loc = reader:loc() } end
 end
 
-EVENTS[MSG.CHAINING] = function(r)
+-- Decodes MSG_CHAINING: a chain link being added (card, trigger source, description, chain count).
+EVENTS[MSG.CHAINING] = function(reader)
     return {
-        code = r:u32(), loc = r:loc(), triggerController = r:u8(), triggerLocation = r:u8(),
-        triggerSequence = r:u32(), desc = r:u64(), chainCount = r:u32(),
+        code = reader:u32(), loc = reader:loc(), triggerController = reader:u8(), triggerLocation = reader:u8(),
+        triggerSequence = reader:u32(), desc = reader:u64(), chainCount = reader:u32(),
     }
 end
 
 for _, id in ipairs({ MSG.CHAINED, MSG.CHAIN_SOLVING, MSG.CHAIN_SOLVED, MSG.CHAIN_NEGATED, MSG.CHAIN_DISABLED }) do
-    EVENTS[id] = function(r) return { chain = r:u8() } end
+    -- Decodes chained / solving / solved / negated / disabled events: the chain link number.
+    EVENTS[id] = function(reader) return { chain = reader:u8() } end
 end
 
-EVENTS[MSG.ATTACK] = function(r) return { attacker = r:loc(), target = r:loc() } end
+-- Decodes MSG_ATTACK: attacker and target locations.
+EVENTS[MSG.ATTACK] = function(reader) return { attacker = reader:loc(), target = reader:loc() } end
 
-EVENTS[MSG.BATTLE] = function(r)
-    local e = { attacker = r:loc() }
-    e.attackerAtk, e.attackerDef, e.attackerDestroyed = r:u32(), r:u32(), r:u8() ~= 0
-    e.target = r:loc()
-    e.targetAtk, e.targetDef, e.targetDestroyed = r:u32(), r:u32(), r:u8() ~= 0
-    return e
+-- Decodes MSG_BATTLE: damage-step results for attacker and target.
+EVENTS[MSG.BATTLE] = function(reader)
+    local event = { attacker = reader:loc() }
+    event.attackerAtk, event.attackerDef, event.attackerDestroyed = reader:u32(), reader:u32(), reader:u8() ~= 0
+    event.target = reader:loc()
+    event.targetAtk, event.targetDef, event.targetDestroyed = reader:u32(), reader:u32(), reader:u8() ~= 0
+    return event
 end
 
-EVENTS[MSG.CONFIRM_CARDS] = function(r)
-    local e = { player = r:u8() }
-    e.cards = list(r, r:u32(), simpleCard)
-    return e
+-- Decodes MSG_CONFIRM_CARDS: cards revealed to a player.
+EVENTS[MSG.CONFIRM_CARDS] = function(reader)
+    local event = { player = reader:u8() }
+    event.cards = list(reader, reader:u32(), simpleCard)
+    return event
 end
 
-EVENTS[MSG.TOSS_COIN] = function(r)
-    local e = { player = r:u8() }
-    e.results = list(r, r:u8(), function(rr) return rr:u8() end)
-    return e
+-- Decodes MSG_TOSS_COIN: player and coin results.
+EVENTS[MSG.TOSS_COIN] = function(reader)
+    local event = { player = reader:u8() }
+    -- Row reader for one coin result. rowReader: the message reader.
+    event.results = list(reader, reader:u8(), function(rowReader) return rowReader:u8() end)
+    return event
 end
 
-EVENTS[MSG.TOSS_DICE] = function(r)
-    local e = { player = r:u8() }
-    e.results = list(r, r:u8(), function(rr) return rr:u8() end)
-    return e
+-- Decodes MSG_TOSS_DICE: player and dice results.
+EVENTS[MSG.TOSS_DICE] = function(reader)
+    local event = { player = reader:u8() }
+    -- Row reader for one die result. rowReader: the message reader.
+    event.results = list(reader, reader:u8(), function(rowReader) return rowReader:u8() end)
+    return event
 end
 
-EVENTS[MSG.HAND_RES] = function(r)
-    local v = r:u8()
-    return { hand0 = bit.band(v, 3), hand1 = bit.band(bit.rshift(v, 2), 3) }
+-- Decodes MSG_HAND_RES: the two players' rock-paper-scissors hands.
+EVENTS[MSG.HAND_RES] = function(reader)
+    local value = reader:u8()
+    return { hand0 = bit.band(value, 3), hand1 = bit.band(bit.rshift(value, 2), 3) }
 end
 
--- Decodes an informational message into { name = "...", ...fields }. Unknown messages keep `raw`.
-function P.decodeEvent(message)
+--- Decodes an informational message into { name = "...", ...fields }. Unknown messages keep `raw`.
+---@param message {type: integer, data: string}
+---@return table event With .name ("MSG_MOVE" ...) and the message's fields
+function Protocol.decodeEvent(message)
     local name = NAMES[message.type] or ("MSG_" .. message.type)
     local decoder = EVENTS[message.type]
     local ok, event = false, nil
-    if decoder then ok, event = pcall(decoder, P.reader(message.data)) end
+    if decoder then ok, event = pcall(decoder, Protocol.reader(message.data)) end
     if not ok then event = { raw = message.data } end
     event.name = name
     event.msgType = message.type
@@ -491,95 +588,95 @@ end
 -- Query buffers (OCG_DuelQueryLocation / OCG_DuelQueryField)
 ----------------------------------------------------------------------------------------------
 
-local Q = C.QUERY
+local QUERY = Constants.QUERY
 
 -- Decodes the tagged fields of one card; returns a table, or nil for an empty zone.
-local function readQueryCard(r)
-    local size = r:u16()
+local function readQueryCard(reader)
+    local size = reader:u16()
     if size == 0 then return nil end
     local card = { counters = {}, overlay = {} }
     while true do
-        local flag = r:u32()
-        if flag == Q.END then break end
+        local flag = reader:u32()
+        if flag == QUERY.END then break end
         local payload = size - 4
-        local nextPos = r.pos + payload
-        if flag == Q.CODE then card.code = r:u32()
-        elseif flag == Q.POSITION then card.position = r:u32()
-        elseif flag == Q.ALIAS then card.alias = r:u32()
-        elseif flag == Q.TYPE then card.type = r:u32()
-        elseif flag == Q.LEVEL then card.level = r:u32()
-        elseif flag == Q.RANK then card.rank = r:u32()
-        elseif flag == Q.ATTRIBUTE then card.attribute = r:u32()
-        elseif flag == Q.RACE then card.race = r:u64()
-        elseif flag == Q.ATTACK then card.attack = r:i32()
-        elseif flag == Q.DEFENSE then card.defense = r:i32()
-        elseif flag == Q.BASE_ATTACK then card.baseAttack = r:i32()
-        elseif flag == Q.BASE_DEFENSE then card.baseDefense = r:i32()
-        elseif flag == Q.REASON then card.reason = r:u32()
-        elseif flag == Q.OVERLAY_CARD then
-            local n = r:u32()
-            for i = 1, n do card.overlay[i] = r:u32() end
-        elseif flag == Q.COUNTERS then
-            local n = r:u32()
-            for i = 1, n do
-                local v = r:u32()
-                card.counters[#card.counters + 1] = { type = v % 65536, count = math.floor(v / 65536) }
+        local nextPos = reader.pos + payload
+        if flag == QUERY.CODE then card.code = reader:u32()
+        elseif flag == QUERY.POSITION then card.position = reader:u32()
+        elseif flag == QUERY.ALIAS then card.alias = reader:u32()
+        elseif flag == QUERY.TYPE then card.type = reader:u32()
+        elseif flag == QUERY.LEVEL then card.level = reader:u32()
+        elseif flag == QUERY.RANK then card.rank = reader:u32()
+        elseif flag == QUERY.ATTRIBUTE then card.attribute = reader:u32()
+        elseif flag == QUERY.RACE then card.race = reader:u64()
+        elseif flag == QUERY.ATTACK then card.attack = reader:i32()
+        elseif flag == QUERY.DEFENSE then card.defense = reader:i32()
+        elseif flag == QUERY.BASE_ATTACK then card.baseAttack = reader:i32()
+        elseif flag == QUERY.BASE_DEFENSE then card.baseDefense = reader:i32()
+        elseif flag == QUERY.REASON then card.reason = reader:u32()
+        elseif flag == QUERY.OVERLAY_CARD then
+            local count = reader:u32()
+            for i = 1, count do card.overlay[i] = reader:u32() end
+        elseif flag == QUERY.COUNTERS then
+            local count = reader:u32()
+            for i = 1, count do
+                local value = reader:u32()
+                card.counters[#card.counters + 1] = { type = value % 65536, count = math.floor(value / 65536) }
             end
-        elseif flag == Q.OWNER then card.owner = r:u8()
-        elseif flag == Q.STATUS then card.status = r:u32()
-        elseif flag == Q.IS_PUBLIC then card.isPublic = r:u8() ~= 0
-        elseif flag == Q.LSCALE then card.lscale = r:u32()
-        elseif flag == Q.RSCALE then card.rscale = r:u32()
-        elseif flag == Q.LINK then card.link = r:u32(); card.linkMarker = r:u32()
-        elseif flag == Q.IS_HIDDEN then card.isHidden = r:u8() ~= 0
+        elseif flag == QUERY.OWNER then card.owner = reader:u8()
+        elseif flag == QUERY.STATUS then card.status = reader:u32()
+        elseif flag == QUERY.IS_PUBLIC then card.isPublic = reader:u8() ~= 0
+        elseif flag == QUERY.LSCALE then card.lscale = reader:u32()
+        elseif flag == QUERY.RSCALE then card.rscale = reader:u32()
+        elseif flag == QUERY.LINK then card.link = reader:u32(); card.linkMarker = reader:u32()
+        elseif flag == QUERY.IS_HIDDEN then card.isHidden = reader:u8() ~= 0
         end
-        r.pos = nextPos -- the size prefix lets us skip any field we do not know
-        size = r:u16()
+        reader.pos = nextPos -- the size prefix lets us skip any field we do not know
+        size = reader:u16()
     end
     return card
 end
 
 -- Returns an array indexed from 1 in zone order; empty zones are `false`.
-function P.decodeLocationQuery(buffer)
+function Protocol.decodeLocationQuery(buffer)
     local cards = {}
     if #buffer < 4 then return cards end
-    local r = P.reader(buffer)
-    r:skip(4)
-    while r:remaining() >= 2 do
-        local card = readQueryCard(r)
+    local reader = Protocol.reader(buffer)
+    reader:skip(4)
+    while reader:remaining() >= 2 do
+        local card = readQueryCard(reader)
         cards[#cards + 1] = card or false
     end
     return cards
 end
 
 -- Returns { players = { [0] = {lp, counts = {deck, hand, grave, banished, extra}}, [1] = ... }, chain = {...} }
-function P.decodeFieldQuery(buffer)
-    local r = P.reader(buffer)
-    local field = { options = r:u32(), players = {}, chain = {} }
-    for p = 0, 1 do
-        local player = { lp = r:i32(), mzone = {}, szone = {} }
+function Protocol.decodeFieldQuery(buffer)
+    local reader = Protocol.reader(buffer)
+    local field = { options = reader:u32(), players = {}, chain = {} }
+    for playerIndex = 0, 1 do
+        local player = { lp = reader:i32(), mzone = {}, szone = {} }
         for i = 1, 7 do
-            local used = r:u8() ~= 0
-            player.mzone[i] = used and { position = r:u8(), materials = r:u32() } or false
+            local used = reader:u8() ~= 0
+            player.mzone[i] = used and { position = reader:u8(), materials = reader:u32() } or false
         end
         for i = 1, 8 do
-            local used = r:u8() ~= 0
-            player.szone[i] = used and { position = r:u8(), materials = r:u32() } or false
+            local used = reader:u8() ~= 0
+            player.szone[i] = used and { position = reader:u8(), materials = reader:u32() } or false
         end
         player.counts = {
-            deck = r:u32(), hand = r:u32(), grave = r:u32(),
-            banished = r:u32(), extra = r:u32(), pendulumExtra = r:u32(),
+            deck = reader:u32(), hand = reader:u32(), grave = reader:u32(),
+            banished = reader:u32(), extra = reader:u32(), pendulumExtra = reader:u32(),
         }
-        field.players[p] = player
+        field.players[playerIndex] = player
     end
-    local chainCount = r:u32()
+    local chainCount = reader:u32()
     for i = 1, chainCount do
         field.chain[i] = {
-            code = r:u32(), loc = r:loc(), triggerController = r:u8(),
-            triggerLocation = r:u8(), triggerSequence = r:u32(), desc = r:u64(),
+            code = reader:u32(), loc = reader:loc(), triggerController = reader:u8(),
+            triggerLocation = reader:u8(), triggerSequence = reader:u32(), desc = reader:u64(),
         }
     end
     return field
 end
 
-return P
+return Protocol

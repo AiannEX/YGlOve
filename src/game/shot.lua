@@ -4,12 +4,15 @@
 local ydk = require("src.engine.ydk")
 local Autopilot = require("src.game.autopilot")
 
+-- Sets up a duel and plays it (with a random autopilot) up to the nth request of the given kind.
+-- switch: scene switcher from main.lua; kind: request kind to stop at ("idle", "select_card", ...) or "deckselect";
+-- nth: how many requests of that kind to skip (default: stop at the first). Returns the duel scene.
 return function(switch, kind, nth)
     if kind == "deckselect" then return switch("deckselect") end
     local decks = ydk.list()
     local deck = assert(ydk.load(assert(decks[1], "no decks found")))
     local scene = switch("duel", require("src.game.session").hotseat(deck, deck))
-    scene.curtain = false
+    scene:setCurtain(false)
 
     local pilot = Autopilot.new("random", 7)
     local seen = 0
@@ -22,6 +25,6 @@ return function(switch, kind, nth)
         end
         scene:respond(pilot:respond(request))
     end
-    scene.curtain = false
+    scene:setCurtain(false)
     return scene
 end

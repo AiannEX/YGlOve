@@ -16,6 +16,7 @@ Lobby.defaultBindAddress = "0.0.0.0"
 
 local MAX_MAIN, MAX_EXTRA = 120, 30
 
+-- True when a deck part is a list of at most `max` valid card codes. list: array from the network; max: size limit.
 local function validCodes(list, max)
     if type(list) ~= "table" or #list > max then return false end
     for i = 1, #list do
@@ -25,11 +26,13 @@ local function validCodes(list, max)
     return true
 end
 
+-- True when a deck received from the network is well formed (valid codes, not empty main deck). deck: table from the network.
 local function validDeck(deck)
     return type(deck) == "table" and validCodes(deck.main, MAX_MAIN) and validCodes(deck.extra, MAX_EXTRA)
         and #deck.main > 0
 end
 
+-- Reduces a deck to the plain { main, extra } code lists that are sent over the network. deck: a deck.
 local function plainDeck(deck)
     return { main = deck.main, extra = deck.extra }
 end
@@ -54,6 +57,7 @@ function Lobby.host(port, deck, opts)
     return self
 end
 
+-- Host side of Lobby:update: accepts a connection, exchanges decks and starts the match. self: the lobby.
 local function hostUpdate(self)
     if not self.conn then
         self.conn = self.server:accept()
@@ -93,6 +97,7 @@ end
 -- Join
 ----------------------------------------------------------------------------------------------
 
+-- Starts joining a game. host: address; port: TCP port; deck: the player's deck. Returns the lobby.
 function Lobby.join(host, port, deck)
     local self = setmetatable({ kind = "join", deck = plainDeck(deck) }, Lobby)
     self.conn = Connection.connect(host, port, 10)
@@ -100,6 +105,7 @@ function Lobby.join(host, port, deck)
     return self
 end
 
+-- Client side of Lobby:update: sends the greeting and deck, then waits for the host's first state. self: the lobby.
 local function joinUpdate(self)
     local conn = self.conn
     if not self.hello then
@@ -121,7 +127,7 @@ local function joinUpdate(self)
             return
         elseif message.t == "welcome" and (message.player == 0 or message.player == 1) then
             local session = Session.client(conn, message.player)
-            for j = i + 1, #messages do session:handle(messages[j]) end
+            for laterIndex = i + 1, #messages do session:handle(messages[laterIndex]) end
             self.conn = nil
             return session
         end
@@ -131,6 +137,7 @@ end
 
 ----------------------------------------------------------------------------------------------
 
+-- Per-frame: moves the lobby forward. Returns the finished session when the duel is ready, otherwise nil.
 function Lobby:update()
     if self.failed then return nil end
     if self.kind == "host" then
@@ -140,6 +147,7 @@ function Lobby:update()
     end
 end
 
+-- Closes the listening socket and the connection.
 function Lobby:close()
     if self.server then self.server:close() end
     if self.conn then self.conn:close() end

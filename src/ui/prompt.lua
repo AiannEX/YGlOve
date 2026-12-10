@@ -1,73 +1,125 @@
 -- Turns a decoded core request into something the player can interact with:
 -- highlighted cards/zones on the board, buttons, popup menus and modal dialogs.
---   local prompt = Prompt.create(env, request)   -- env = { snapshot =, respond = function(bytes) }
+--   local prompt = Prompt.create(env, request)   -- env = { snapshot =, respond = function(bytes), log = function(line) }
 -- The duel scene calls cardState/zoneState while drawing, forwards clicks to clickCard/clickZone,
--- draws prompt.buttons in its action bar and draws prompt.modal (if any) on top.
+-- shows prompt.buttons in its action bar and keeps prompt.modal (if any) on top. The card action menu is a
+-- PopupMenu widget owned by the prompt; call prompt:update() every frame and prompt:destroy() when replacing it.
 local bit = require("bit")
-local C = require("src.engine.constants")
-local P = require("src.engine.protocol")
+local Constants = require("src.engine.constants")
+local Protocol = require("src.engine.protocol")
 local db = require("src.engine.db")
 local text = require("src.engine.text")
 local sum = require("src.engine.sum")
-local gfx = require("src.ui.gfx")
+local Config = require("src.config")
 local Modals = require("src.ui.modals")
+local PopupMenu = require("src.ui.widgets.popupmenu")
 local Autopilot = require("src.game.autopilot")
 
-local L = C.LOCATION
+local LOCATION = Constants.LOCATION
+local CMD = Constants.CMD
 
+---Turns a core request into board highlights, menus and dialogs.
+---@class Prompt
+---@field env {snapshot: Snapshot, respond: fun(bytes: ResponseBytes), setChainMode: fun(enabled: boolean), log: fun(line: string)}
+---@field request Request
+---@field title string
+---@field titleFn? fun(): string
+---@field buttons table[] Action bar buttons
+---@field actions? table<integer, table[]> Card place key -> actions { label, response }
+---@field pileActions? table<integer, boolean>
+---@field menu? PopupMenu
+---@field modal? Modal
+---@field orphans? table[] Actions on cards the board does not show
+---@field report? string[] Lines describing how the request was mapped (F3 overlay, action log)
 local Prompt = {}
 Prompt.__index = Prompt
 
-local function keyOf(c)
-    return c.controller * 10000000 + c.location * 10000 + c.sequence
+-- The plain location of a card as the board stores it. The core may add flag bits to a location
+-- (Pendulum / Field zone flags 0x100-0x200, and the Overlay bit 0x80 for an Xyz material): those are stripped so
+-- an action always maps onto the card that carries it (a material's effect belongs to its Xyz monster).
+-- location: the number the core sent. Returns the plain location.
+local function plainLocation(location)
+    return bit.band(location, 0x7F)
 end
 
+-- Unique number of a card slot: controller, location and sequence packed together (see Constants.KEY).
+-- card: anything with controller, location and sequence. Returns a number.
+local function keyOf(card)
+    return card.controller * Constants.KEY.CONTROLLER + plainLocation(card.location) * Constants.KEY.LOCATION + card.sequence
+end
+
+-- Key of a pile (controller + location), for the piles that hold a card the player can act with.
+-- controller: 0/1; location: pile location constant. Returns a number.
+local function pileKey(controller, location)
+    return controller * Constants.KEY.PILE_CONTROLLER + plainLocation(location)
+end
+
+-- Name of a card for messages. code: card code (nil/0 gives "a card").
 local function nameOf(code)
     return (code and code ~= 0 and db.getName(code)) or "a card"
 end
 
+-- Text of an effect description id, or nil. desc: description id; code: the card it belongs to.
 local function describe(desc, code)
-    local s = text.describe(desc, db.getCard)
-    if s then return s end
+    local found = text.describe(desc, db.getCard)
+    if found then return found end
     return nil
 end
 
+-- Title of a selection prompt from the core's hint, or `fallback`. request: decoded request; fallback: string.
 local function hintTitle(request, fallback)
     local hint = request.hint
-    local s = hint and hint.data ~= 0 and text.system(hint.data)
-    return s or fallback
+    local found = hint and hint.data ~= 0 and text.system(hint.data)
+    return found or fallback
 end
 
-local function isOnBoard(c)
-    return c.location == L.HAND or c.location == L.MZONE or c.location == L.SZONE
+-- True for cards that are drawn on the board itself (hand and the two zones); other locations are piles.
+-- card: anything with a location.
+local function isOnBoard(card)
+    local loc = plainLocation(card.location)
+    return loc == LOCATION.HAND or loc == LOCATION.MZONE or loc == LOCATION.SZONE
 end
 
 ----------------------------------------------------------------------------------------------
 -- Shared: action menus for idle/battle commands
 ----------------------------------------------------------------------------------------------
 
+-- Builds self.actions for an idle / battle request. requestKinds(add) calls add(items, category, label) once per
+-- command list; every item becomes an entry { label, response, item } under the slot of its card.
+-- Actions whose card cannot be found on the board snapshot are kept in self.orphans so they are never lost.
 local function actionPrompt(self, requestKinds)
     self.actions = {}
+    self.orphans = {}
+    self.report = {}
     -- Cards that live in a pile (GY, banish, Extra Deck, Deck) are reached through the pile's modal.
     self.pileActions = {}
+    local snap = self.env.snapshot
+    -- Records one idle/battle command for a card. items: the commands the core offered; category: command kind (summon, activate ...); label: button text.
     local function add(items, category, label)
         for i, item in ipairs(items) do
             local key = keyOf(item)
             local list = self.actions[key] or {}
             self.actions[key] = list
             if not isOnBoard(item) then
-                self.pileActions[item.controller * 100 + item.location] = true
+                self.pileActions[pileKey(item.controller, item.location)] = true
             end
             local text_ = type(label) == "function" and label(item) or label
-            list[#list + 1] = { label = text_, response = P.command(category, i - 1) }
+            local entry = { label = text_, response = Protocol.command(category, i - 1), item = item, category = category }
+            list[#list + 1] = entry
+            local found = snap and snap:find(item.controller, plainLocation(item.location), item.sequence)
+            if not found then self.orphans[#self.orphans + 1] = entry end
+            self.report[#self.report + 1] = ("cmd %d/%d  %-28s %s  ctrl=%d loc=0x%X seq=%d desc=%s  %s"):format(
+                category, i - 1, nameOf(item.code), text_, item.controller, item.location, item.sequence,
+                tostring(item.desc), found and "on board" or "NO CARD AT THIS SLOT")
         end
     end
     requestKinds(add)
 end
 
+-- Label of an "activate" command. item: an entry of the request's activate list.
 local function activateLabel(item)
-    local d = describe(item.desc, item.code)
-    return d and ("Activate: " .. d) or "Activate"
+    local description = describe(item.desc, item.code)
+    return description and ("Activate: " .. description) or "Activate"
 end
 
 ----------------------------------------------------------------------------------------------
@@ -76,113 +128,141 @@ end
 
 local handlers = {}
 
-function handlers.idle(self, q)
-    self.title = ("Player %d: choose an action"):format(q.player + 1)
+-- Idle command (main phase): summons, sets, activations, phase changes. self: the prompt; request: decoded request.
+function handlers.idle(self, request)
+    self.title = ("Player %d: choose an action"):format(request.player + 1)
+    -- Builds the idle-command action list. add: function(cards, commandKind, label) that registers one action per card.
     actionPrompt(self, function(add)
-        add(q.summon, 0, "Normal Summon")
-        add(q.spsummon, 1, "Special Summon")
-        add(q.reposition, 2, "Change Position")
-        add(q.mset, 3, "Set")
-        add(q.sset, 4, "Set")
-        add(q.activate, 5, activateLabel)
+        add(request.summon, CMD.IDLE.SUMMON, "Normal Summon")
+        add(request.spsummon, CMD.IDLE.SPSUMMON, "Special Summon")
+        add(request.reposition, CMD.IDLE.REPOSITION, "Change Position")
+        add(request.mset, CMD.IDLE.MSET, "Set")
+        add(request.sset, CMD.IDLE.SSET, "Set")
+        add(request.activate, CMD.IDLE.ACTIVATE, activateLabel)
     end)
     local respond = self.env.respond
     self.buttons = {
-        { label = "Battle Phase", enabled = q.toBattle, action = function() respond(P.command(6)) end },
-        { label = "End Turn", enabled = q.toEnd, action = function() respond(P.command(7)) end },
-        { label = "Shuffle Hand", enabled = q.canShuffle, action = function() respond(P.command(8)) end },
+        -- Phase button: go to the Battle Phase.
+        { label = "Battle Phase", enabled = request.toBattle, action = function() respond(Protocol.command(CMD.IDLE.TO_BATTLE)) end },
+        -- Phase button: end the turn.
+        { label = "End Turn", enabled = request.toEnd, action = function() respond(Protocol.command(CMD.IDLE.TO_END)) end },
+        -- Hand button: shuffle the hand.
+        { label = "Shuffle Hand", enabled = request.canShuffle, action = function() respond(Protocol.command(CMD.IDLE.SHUFFLE)) end },
     }
+    self:addOrphanButton()
+    self:logReport("idle")
 end
 
-function handlers.battle(self, q)
-    self.title = ("Player %d: Battle Phase"):format(q.player + 1)
+-- Battle command: attacks, activations, phase changes. self: the prompt; request: decoded request.
+function handlers.battle(self, request)
+    self.title = ("Player %d: Battle Phase"):format(request.player + 1)
     local snap = self.env.snapshot
-    local opponentHasMonsters = #snap:cardsIn(1 - q.player, "mzone") > 0
+    local opponentHasMonsters = #snap:cardsIn(1 - request.player, "mzone") > 0
+    -- Builds the battle-command action list. add: function(cards, commandKind, label) that registers one action per card.
     actionPrompt(self, function(add)
-        add(q.attack, 1, function(item)
+        -- Label function: gives the action label for an attacker. item: the attacker entry (item.direct = can attack directly).
+        add(request.attack, CMD.BATTLE.ATTACK, function(item)
             return (item.direct and not opponentHasMonsters) and "Direct Attack" or "Attack"
         end)
-        add(q.activate, 0, activateLabel)
+        add(request.activate, CMD.BATTLE.ACTIVATE, activateLabel)
     end)
     local respond = self.env.respond
     self.buttons = {
-        { label = "Main Phase 2", enabled = q.toMain2, action = function() respond(P.command(2)) end },
-        { label = "End Turn", enabled = q.toEnd, action = function() respond(P.command(3)) end },
+        -- Phase button: go to Main Phase 2.
+        { label = "Main Phase 2", enabled = request.toMain2, action = function() respond(Protocol.command(CMD.BATTLE.TO_MAIN2)) end },
+        -- Phase button: end the turn.
+        { label = "End Turn", enabled = request.toEnd, action = function() respond(Protocol.command(CMD.BATTLE.TO_END)) end },
     }
+    self:addOrphanButton()
+    self:logReport("battle")
 end
 
-function handlers.effectyn(self, q)
+-- Handler for a core request: asks whether to activate an effect (yes/no with the effect's text). self: the prompt being built (sets self.modal or the board hooks); request: the parsed request.
+function handlers.effectyn(self, request)
     local respond = self.env.respond
-    local d = describe(q.desc, q.code)
+    local description = describe(request.desc, request.code)
     self.modal = Modals.choice({
         title = "Activate effect?",
-        text = nameOf(q.code) .. (d and ("\n" .. d) or ""),
+        text = nameOf(request.code) .. (description and ("\n" .. description) or ""),
         options = { { label = "Yes", value = 1 }, { label = "No", value = 0 } },
-        onChoose = function(v) respond(P.integer(v)) end,
+        -- Answer chosen: sends the number v to the core.
+        onChoose = function(value) respond(Protocol.integer(value)) end,
     })
 end
 
-function handlers.yesno(self, q)
+-- Handler for a core request: a plain yes/no question. self: the prompt being built (sets self.modal or the board hooks); request: the parsed request.
+function handlers.yesno(self, request)
     local respond = self.env.respond
     self.modal = Modals.choice({
         title = "Question",
-        text = describe(q.desc) or hintTitle(q, "Yes or no?"),
+        text = describe(request.desc) or hintTitle(request, "Yes or no?"),
         options = { { label = "Yes", value = 1 }, { label = "No", value = 0 } },
-        onChoose = function(v) respond(P.integer(v)) end,
+        -- Answer chosen: sends the number v to the core.
+        onChoose = function(value) respond(Protocol.integer(value)) end,
     })
 end
 
-function handlers.option(self, q)
+-- Handler for a core request: choose one of several options. self: the prompt being built (sets self.modal or the board hooks); request: the parsed request.
+function handlers.option(self, request)
     local respond = self.env.respond
     local options = {}
-    for i, desc in ipairs(q.options) do
+    for i, desc in ipairs(request.options) do
         options[i] = { label = describe(desc) or ("Option " .. i), value = i - 1 }
     end
     self.modal = Modals.choice({
-        title = hintTitle(q, "Choose an option"),
+        title = hintTitle(request, "Choose an option"),
         options = options,
-        onChoose = function(v) respond(P.integer(v)) end,
+        -- Answer chosen: sends the number v to the core.
+        onChoose = function(value) respond(Protocol.integer(value)) end,
     })
 end
 
-function handlers.position(self, q)
+-- Handler for a core request: choose a battle / summon position. self: the prompt being built (sets self.modal or the board hooks); request: the parsed request.
+function handlers.position(self, request)
     local respond = self.env.respond
     local options = {}
+    local POS = Constants.POSITION
     local names = {
-        { 1, "Face-up Attack" }, { 4, "Face-up Defense" }, { 2, "Face-down Attack" }, { 8, "Face-down Defense" },
+        { POS.FACEUP_ATTACK, "Face-up Attack" }, { POS.FACEUP_DEFENSE, "Face-up Defense" },
+        { POS.FACEDOWN_ATTACK, "Face-down Attack" }, { POS.FACEDOWN_DEFENSE, "Face-down Defense" },
     }
     for _, entry in ipairs(names) do
-        if bit.band(q.positions, entry[1]) ~= 0 then
+        if bit.band(request.positions, entry[1]) ~= 0 then
             options[#options + 1] = { label = entry[2], value = entry[1] }
         end
     end
     self.modal = Modals.choice({
         title = "Choose a position",
-        text = nameOf(q.code),
+        text = nameOf(request.code),
         options = options,
-        onChoose = function(v) respond(P.integer(v)) end,
+        -- Answer chosen: sends the number v to the core.
+        onChoose = function(value) respond(Protocol.integer(value)) end,
     })
 end
 
-function handlers.chain(self, q)
+-- Handler for a core request: choose a chain link to activate (or decline). self: the prompt being built (sets self.modal or the board hooks); request: the parsed request.
+function handlers.chain(self, request)
     local respond = self.env.respond
     local items = {}
-    for i, c in ipairs(q.chains) do
-        local d = describe(c.desc, c.code)
-        items[i] = { code = c.code, caption = nameOf(c.code) .. (d and ("\n" .. d) or "") }
+    for i, card in ipairs(request.chains) do
+        local description = describe(card.desc, card.code)
+        items[i] = { code = card.code, caption = nameOf(card.code) .. (description and ("\n" .. description) or "") }
     end
     self.modal = Modals.cardList({
-        title = q.forced and "Activate an effect" or "Chain an effect?",
-        subtitle = q.forced and "You must activate one of these effects." or "Pick an effect to chain, or decline.",
+        title = request.forced and "Activate an effect" or "Chain an effect?",
+        subtitle = request.forced and "You must activate one of these effects." or "Pick an effect to chain, or decline.",
         items = items,
-        onItem = function(i) respond(P.integer(i - 1)) end,
+        -- A chain link was picked: answers with its zero-based index. i: its position in the list (1-based).
+        onItem = function(i) respond(Protocol.integer(i - 1)) end,
         buttons = {
-            { label = "Don't Chain", enabled = not q.forced, action = function() respond(P.integer(-1)) end },
+            -- Chain button: decline to chain anything this time.
+            { label = "Don't Chain", enabled = not request.forced, action = function() respond(Protocol.integer(Constants.RESPONSE.DECLINE)) end },
             {
-                label = "Chain Off", enabled = not q.forced,
+                label = "Chain Off", enabled = not request.forced,
+                -- Don't Chain (Off) button: turns chain asking off for this and later duels, then declines.
                 action = function()
                     if self.env.setChainMode then self.env.setChainMode(false) end
-                    respond(P.integer(-1))
+                    respond(Protocol.integer(Constants.RESPONSE.DECLINE))
                 end,
             },
         },
@@ -191,17 +271,19 @@ end
 
 -- Selection of cards shared by card / tribute / sum requests -------------------------------
 
-local function selection(self, q, opts)
+-- Builds the card-selection prompt shared by card / tribute / sum requests. self: the prompt; request: the request; opts: { single, title(chosen), badge(card), valid(chosen) }.
+local function selection(self, request, opts)
     local respond = self.env.respond
     local snap = self.env.snapshot
-    local cards = q.cards
+    local cards = request.cards
     local chosen, byKey = {}, {}
     local onBoard = true
-    for i, c in ipairs(cards) do
-        byKey[keyOf(c)] = i
-        if not isOnBoard(c) or not snap:find(c.controller, c.location, c.sequence) then onBoard = false end
+    for i, card in ipairs(cards) do
+        byKey[keyOf(card)] = i
+        if not isOnBoard(card) or not snap:find(card.controller, card.location, card.sequence) then onBoard = false end
     end
 
+    -- Returns the indices (1-based, ascending) of the cards chosen so far.
     local function list()
         local out = {}
         for i = 1, #cards do
@@ -210,14 +292,17 @@ local function selection(self, q, opts)
         return out
     end
 
+    -- True when the current choice satisfies the request (opts.valid).
     local function valid() return opts.valid(list()) end
 
+    -- Sends the chosen cards (zero-based indices) to the core.
     local function submit()
         local zeroBased = {}
         for i, index in ipairs(list()) do zeroBased[i] = index - 1 end
-        respond(P.cards(zeroBased))
+        respond(Protocol.cards(zeroBased))
     end
 
+    -- Chooses or un-chooses a card. i: card number (1-based); in single mode it answers at once.
     local function toggle(i)
         if opts.single then
             chosen = { [i] = true }
@@ -227,21 +312,25 @@ local function selection(self, q, opts)
         chosen[i] = not chosen[i] or nil
     end
 
+    -- Title of the dialog; follows the current choice. Returns a string.
     self.titleFn = function() return opts.title(list()) end
     self.title = self.titleFn()
     self.buttons = {
         { label = "Confirm", enabled = valid, action = submit },
     }
-    if q.cancelable then
-        self.buttons[#self.buttons + 1] = { label = "Cancel", enabled = true, action = function() respond(P.cards(nil)) end }
+    if request.cancelable then
+        -- Cancel button: finish selecting without choosing a card.
+        self.buttons[#self.buttons + 1] = { label = "Cancel", enabled = true, action = function() respond(Protocol.cards(nil)) end }
     end
 
     if onBoard then
+        -- How the board should highlight a card: "selected", "selectable" or nil. card: a board card.
         function self:cardState(card)
             local i = byKey[keyOf(card)]
             if not i then return nil end
             return chosen[i] and "selected" or "selectable"
         end
+        -- A board card was clicked: toggles it. card: the board card; returns true when it belonged to this prompt.
         function self:clickCard(card)
             local i = byKey[keyOf(card)]
             if i then toggle(i) end
@@ -249,130 +338,155 @@ local function selection(self, q, opts)
         end
     else
         local items = {}
-        for i, c in ipairs(cards) do
-            items[i] = { code = c.code, caption = nameOf(c.code), badge = opts.badge and opts.badge(c) or nil }
+        for i, card in ipairs(cards) do
+            items[i] = { code = card.code, caption = nameOf(card.code), badge = opts.badge and opts.badge(card) or nil }
         end
         self.modal = Modals.cardList({
             title = self.titleFn,
             items = items,
+            -- A card of the dialog's list was clicked: toggles it and updates the selection frames. i: card number.
             onItem = function(i)
                 toggle(i)
-                for k, item in ipairs(items) do item.selected = chosen[k] or false end
+                for itemIndex, item in ipairs(items) do item.selected = chosen[itemIndex] or false end
             end,
             buttons = {
                 { label = "Confirm", enabled = valid, action = submit },
-                { label = "Cancel", enabled = q.cancelable, action = function() respond(P.cards(nil)) end },
+                -- Cancel button: finish selecting without choosing a card.
+                { label = "Cancel", enabled = request.cancelable, action = function() respond(Protocol.cards(nil)) end },
             },
         })
         self.buttons = {}
     end
 end
 
-function handlers.card(self, q)
-    local single = q.min == 1 and q.max == 1
-    selection(self, q, {
+-- Handler for a core request: choose a number of cards. self: the prompt being built (sets self.modal or the board hooks); request: the parsed request.
+function handlers.card(self, request)
+    local single = request.min == 1 and request.max == 1
+    selection(self, request, {
         single = single,
+        -- Title of the dialog. Returns a string.
         title = function()
-            if q.min == q.max then return hintTitle(q, ("Select %d card%s"):format(q.min, q.min == 1 and "" or "s")) end
-            return hintTitle(q, ("Select %d to %d cards"):format(q.min, q.max))
+            if request.min == request.max then return hintTitle(request, ("Select %d card%s"):format(request.min, request.min == 1 and "" or "s")) end
+            return hintTitle(request, ("Select %d to %d cards"):format(request.min, request.max))
         end,
-        valid = function(chosen) return #chosen >= q.min and #chosen <= q.max end,
+        -- True when the number of chosen cards is in range. chosen: indices of the chosen cards.
+        valid = function(chosen) return #chosen >= request.min and #chosen <= request.max end,
     })
 end
 
-function handlers.tribute(self, q)
-    selection(self, q, {
-        title = function() return hintTitle(q, ("Select tribute(s): need %d"):format(q.min)) end,
-        badge = function(c) return c.releaseParam > 1 and ("x" .. c.releaseParam) or nil end,
+-- Handler for a core request: choose cards to tribute (their values must reach request.min). self: the prompt being built (sets self.modal or the board hooks); request: the parsed request.
+function handlers.tribute(self, request)
+    selection(self, request, {
+        -- Title of the dialog. Returns a string.
+        title = function() return hintTitle(request, ("Select tribute(s): need %d"):format(request.min)) end,
+        -- Badge text on a card: its tribute value when above 1. card: the card entry.
+        badge = function(card) return card.releaseParam > 1 and ("x" .. card.releaseParam) or nil end,
+        -- True when enough tribute value is chosen. chosen: indices of the chosen cards.
         valid = function(chosen)
             local total = 0
-            for _, i in ipairs(chosen) do total = total + q.cards[i].releaseParam end
-            return #chosen <= q.max and total >= q.min
+            for _, i in ipairs(chosen) do total = total + request.cards[i].releaseParam end
+            return #chosen <= request.max and total >= request.min
         end,
     })
 end
 
-function handlers.sum(self, q)
-    selection(self, q, {
+-- Handler for a core request: choose cards whose values add up to a total. self: the prompt being built (sets self.modal or the board hooks); request: the parsed request.
+function handlers.sum(self, request)
+    selection(self, request, {
+        -- Title of the dialog, with the running total. chosen: indices of the chosen cards.
         title = function(chosen)
-            return hintTitle(q, "Select cards") .. (" (total %d / %d)"):format(sum.total(q, chosen), q.acc)
+            return hintTitle(request, "Select cards") .. (" (total %d / %d)"):format(sum.total(request, chosen), request.acc)
         end,
-        badge = function(c) return tostring(c.param % 65536) end,
-        valid = function(chosen) return sum.isValid(q, chosen) end,
+        -- Badge text on a card: its value in the sum. card: the card entry.
+        badge = function(card) return tostring(card.param % Constants.SUM.VALUE_MODULO) end,
+        -- True when the chosen cards form a valid sum. chosen: indices of the chosen cards.
+        valid = function(chosen) return sum.isValid(request, chosen) end,
     })
 end
 
-function handlers.unselect(self, q)
+-- Handler for a core request: deselect cards from a chosen list (or finish / cancel). self: the prompt being built (sets self.modal or the board hooks); request: the parsed request.
+function handlers.unselect(self, request)
     local respond = self.env.respond
     local items = {}
-    for _, c in ipairs(q.cards) do
-        items[#items + 1] = { code = c.code, caption = nameOf(c.code) }
+    for _, card in ipairs(request.cards) do
+        items[#items + 1] = { code = card.code, caption = nameOf(card.code) }
     end
-    for _, c in ipairs(q.selected) do
-        items[#items + 1] = { code = c.code, caption = nameOf(c.code), selected = true }
+    for _, card in ipairs(request.selected) do
+        items[#items + 1] = { code = card.code, caption = nameOf(card.code), selected = true }
     end
     self.modal = Modals.cardList({
-        title = hintTitle(q, ("Select cards (%d to %d)"):format(q.min, q.max)),
-        subtitle = #q.selected > 0 and "Click a selected card to unselect it." or nil,
+        title = hintTitle(request, ("Select cards (%d to %d)"):format(request.min, request.max)),
+        subtitle = #request.selected > 0 and "Click a selected card to unselect it." or nil,
         items = items,
-        onItem = function(i) respond(P.unselect(i - 1)) end,
+        -- A card was clicked: sends its zero-based index to be deselected. i: card number (1-based).
+        onItem = function(i) respond(Protocol.unselect(i - 1)) end,
         buttons = {
-            { label = "Finish", enabled = q.finishable, action = function() respond(P.unselect(nil)) end },
-            { label = "Cancel", enabled = q.cancelable and not q.finishable, action = function() respond(P.unselect(nil)) end },
+            -- Finish button: end an unselect-style selection with the current choices.
+            { label = "Finish", enabled = request.finishable, action = function() respond(Protocol.unselect(nil)) end },
+            -- Cancel button: back out of an unselect-style selection.
+            { label = "Cancel", enabled = request.cancelable and not request.finishable, action = function() respond(Protocol.unselect(nil)) end },
         },
     })
 end
 
 -- Zone selection -----------------------------------------------------------------------------
 
-local function placeAvailable(q, controller, location, sequence)
-    if location == L.MZONE and sequence > 6 then return false end
-    if location == L.SZONE and sequence > 7 then return false end
-    if location ~= L.MZONE and location ~= L.SZONE then return false end
-    local b = (controller == q.player and 0 or 16) + (location == L.SZONE and 8 or 0) + sequence
-    return bit.band(q.flag, bit.lshift(1, b)) == 0
+-- Whether a zone can be chosen according to the core's zone mask. request: the request; controller, location, sequence: which zone.
+local function placeAvailable(request, controller, location, sequence)
+    if location == LOCATION.MZONE and sequence > Constants.ZONE.EMZ_LAST then return false end
+    if location == LOCATION.SZONE and sequence > Constants.ZONE.SEQUENCE_MAX then return false end
+    if location ~= LOCATION.MZONE and location ~= LOCATION.SZONE then return false end
+    -- the core's zone mask: one byte per controller (own first), monster zones before spell/trap zones
+    local PLACE = Constants.PLACE
+    local bitIndex = (controller == request.player and 0 or PLACE.OPPONENT_SHIFT) + (location == LOCATION.SZONE and PLACE.SZONE_SHIFT or 0) + sequence
+    return bit.band(request.flag, bit.lshift(1, bitIndex)) == 0
 end
 
-local function placePrompt(self, q)
+-- Builds the zone-choice prompt (place / disable-field requests). self: the prompt; request: the request (request.flag = mask of unavailable zones, request.count = zones to choose).
+local function placePrompt(self, request)
     local respond = self.env.respond
     local chosen = {}
 
+    -- Maps a clicked zone to the zone that is really available (the alternative slot when the first is taken). zone: { controller, location, sequence, alt }.
     local function resolve(zone)
-        if placeAvailable(q, zone.controller, zone.location, zone.sequence) then return zone end
-        if zone.alt and placeAvailable(q, zone.alt.controller, zone.alt.location, zone.alt.sequence) then
+        if placeAvailable(request, zone.controller, zone.location, zone.sequence) then return zone end
+        if zone.alt and placeAvailable(request, zone.alt.controller, zone.alt.location, zone.alt.sequence) then
             return zone.alt
         end
     end
 
-    local function indexOf(z)
-        for i, c in ipairs(chosen) do
-            if c.controller == z.controller and c.location == z.location and c.sequence == z.sequence then return i end
+    -- Returns the position of a zone in the chosen list, or nil. zone: { controller, location, sequence }.
+    local function indexOf(zone)
+        for i, chosenZone in ipairs(chosen) do
+            if chosenZone.controller == zone.controller and chosenZone.location == zone.location and chosenZone.sequence == zone.sequence then return i end
         end
     end
 
-    self.title = q.kind == "disfield" and ("Select %d zone(s) to disable"):format(q.count)
-        or ("Select %d zone%s"):format(q.count, q.count == 1 and "" or "s")
+    self.title = request.kind == "disfield" and ("Select %d zone(s) to disable"):format(request.count)
+        or ("Select %d zone%s"):format(request.count, request.count == 1 and "" or "s")
 
+    -- How the board should highlight a zone: "selected", "selectable" or nil. controller, location, sequence: the zone.
     function self:zoneState(controller, location, sequence)
         if indexOf({ controller = controller, location = location, sequence = sequence }) then return "selected" end
-        if placeAvailable(q, controller, location, sequence) then return "selectable" end
+        if placeAvailable(request, controller, location, sequence) then return "selectable" end
     end
 
+    -- A zone was clicked: toggles it and answers once enough zones are chosen. zone: the board zone; returns true when handled.
     function self:clickZone(zone)
-        local z = resolve(zone)
-        if not z then return false end
-        local i = indexOf(z)
+        local resolved = resolve(zone)
+        if not resolved then return false end
+        local i = indexOf(resolved)
         if i then
             table.remove(chosen, i)
         else
-            chosen[#chosen + 1] = z
+            chosen[#chosen + 1] = resolved
         end
-        if #chosen == q.count then
+        if #chosen == request.count then
             local places = {}
-            for k, c in ipairs(chosen) do
-                places[k] = { player = c.controller, location = c.location, sequence = c.sequence }
+            for index, chosenZone in ipairs(chosen) do
+                places[index] = { player = chosenZone.controller, location = chosenZone.location, sequence = chosenZone.sequence }
             end
-            respond(P.places(places))
+            respond(Protocol.places(places))
         end
         return true
     end
@@ -382,50 +496,63 @@ handlers.disfield = placePrompt
 
 -- Announcements ---------------------------------------------------------------------------
 
-function handlers.race(self, q)
+-- Handler for a core request: declare a monster type (race). self: the prompt being built (sets self.modal or the board hooks); request: the parsed request.
+function handlers.race(self, request)
     local respond = self.env.respond
     self.modal = Modals.mask({
-        title = "Declare a Type", count = q.count,
-        entries = Modals.maskEntries(text.raceNames, q.available),
-        onConfirm = function(mask) respond(P.u64(mask)) end,
+        title = "Declare a Type", count = request.count,
+        entries = Modals.maskEntries(text.raceNames, request.available),
+        -- Mask confirmed: sends it to the core as a 64-bit number. mask: the chosen bits.
+        onConfirm = function(mask) respond(Protocol.u64(mask)) end,
     })
 end
 
-function handlers.attribute(self, q)
+-- Handler for a core request: declare an attribute. self: the prompt being built (sets self.modal or the board hooks); request: the parsed request.
+function handlers.attribute(self, request)
     local respond = self.env.respond
     self.modal = Modals.mask({
-        title = "Declare an Attribute", count = q.count,
-        entries = Modals.maskEntries(text.attributeNames, q.available),
-        onConfirm = function(mask) respond(P.u32(mask)) end,
+        title = "Declare an Attribute", count = request.count,
+        entries = Modals.maskEntries(text.attributeNames, request.available),
+        -- Mask confirmed: sends it to the core as a 32-bit number. mask: the chosen bits.
+        onConfirm = function(mask) respond(Protocol.u32(mask)) end,
     })
 end
 
-function handlers.number(self, q)
+-- Handler for a core request: choose a number from a list. self: the prompt being built (sets self.modal or the board hooks); request: the parsed request.
+function handlers.number(self, request)
     local respond = self.env.respond
     local options = {}
-    for i, n in ipairs(q.options) do
-        options[i] = { label = tostring(n), value = i - 1 }
+    for i, number in ipairs(request.options) do
+        options[i] = { label = tostring(number), value = i - 1 }
     end
     self.modal = Modals.choice({
         title = "Declare a number", options = options,
-        onChoose = function(v) respond(P.integer(v)) end,
+        -- Answer chosen: sends the number v to the core.
+        onChoose = function(value) respond(Protocol.integer(value)) end,
     })
 end
 
-function handlers.announce(self, q)
+-- Handler for a core request: declare a card name. self: the prompt being built (sets self.modal or the board hooks); request: the parsed request.
+function handlers.announce(self, request)
     local respond = self.env.respond
     self.modal = Modals.announceCard({
-        opcodes = q.opcodes,
-        onChoose = function(code) respond(P.integer(code)) end,
+        opcodes = request.opcodes,
+        -- Card chosen: sends its code to the core. code: card code.
+        onChoose = function(code) respond(Protocol.integer(code)) end,
     })
 end
 
-function handlers.rps(self, q)
+-- Handler for a core request: rock-paper-scissors. self: the prompt being built (sets self.modal or the board hooks); request: the parsed request.
+function handlers.rps(self, request)
     local respond = self.env.respond
     self.modal = Modals.choice({
-        title = ("Player %d: Rock-Paper-Scissors"):format(q.player + 1),
-        options = { { label = "Rock", value = 2 }, { label = "Paper", value = 3 }, { label = "Scissors", value = 1 } },
-        onChoose = function(v) respond(P.integer(v)) end,
+        title = ("Player %d: Rock-Paper-Scissors"):format(request.player + 1),
+        options = {
+            { label = "Rock", value = Constants.RPS.ROCK }, { label = "Paper", value = Constants.RPS.PAPER },
+            { label = "Scissors", value = Constants.RPS.SCISSORS },
+        },
+        -- Answer chosen: sends the number v to the core.
+        onChoose = function(value) respond(Protocol.integer(value)) end,
     })
 end
 
@@ -447,68 +574,128 @@ function Prompt.create(env, request)
     return self
 end
 
+-- Title shown above the action bar. Returns a string.
 function Prompt:getTitle()
     if self.titleFn then return self.titleFn() end
     return self.title
 end
 
+-- Highlight state of a board card: "selectable" / "selected" / nil. card: a snapshot card.
 function Prompt:cardState(card)
     if self.actions and self.actions[keyOf(card)] then return "selectable" end
 end
 
-function Prompt:zoneState() end
+--- Highlight state of a board zone (only zone-selection prompts override this).
+---@param _controller PlayerIndex
+---@param _location integer
+---@param _sequence integer
+---@return HighlightKind|nil
+function Prompt:zoneState(_controller, _location, _sequence) end
 
 -- Whether any card in this pile (controller, location) has an action the player can take.
+-- Returns "selectable" or nil.
 function Prompt:pileState(controller, location)
-    if self.pileActions and self.pileActions[controller * 100 + location] then return "selectable" end
+    if self.pileActions and self.pileActions[pileKey(controller, location)] then return "selectable" end
 end
 
--- The actions available for a card (list of { label, response }), or nil.
+-- The actions available for a card (list of { label, response }), or nil. card: a snapshot card.
 function Prompt:actionsFor(card)
     return self.actions and self.actions[keyOf(card)]
 end
 
--- Returns true when the click was consumed.
+-- Opens the action menu next to the mouse for a clicked card. card: snapshot card; mx, my: mouse in stage pixels.
+-- Returns true when the click was consumed (the card has actions).
 function Prompt:clickCard(card, mx, my)
     local options = self.actions and self.actions[keyOf(card)]
     if not options then return false end
-    self.menu = { options = options, x = mx, y = my, code = card.code }
+    self:openMenu(options, mx, my)
     return true
 end
 
-function Prompt:clickZone() return false end
+-- Shows a PopupMenu of actions. options: list of { label, response }; x, y: where to put it (stage pixels).
+function Prompt:openMenu(options, x, y)
+    self:closeMenu()
+    local items = {}
+    for i, option in ipairs(options) do items[i] = { label = option.label, value = option.response } end
+    self.menu = PopupMenu.new({
+        x = x, y = y, options = items,
+        -- Action menu choice: closes the menu and sends the response. response: protocol bytes.
+        onChoose = function(response) self.menu = nil; self.env.respond(response) end,
+        -- Action menu dismissed without choosing.
+        onClose = function() self.menu = nil end,
+    })
+end
 
-function Prompt:drawOverlay(mx, my)
-    local menu = self.menu
-    if not menu then return end
-    local w, rowH = 330, 45
-    local h = #menu.options * rowH + 18
-    local x = math.min(menu.x, gfx.W - w - 15)
-    local y = math.max(15, math.min(menu.y - h / 2, gfx.H - h - 15))
-    gfx.panel(x, y, w, h, 0.96)
-    menu.rects = {}
-    for i, option in ipairs(menu.options) do
-        local rect = gfx.button(option.label, x + 9, y + 9 + (i - 1) * rowH, w - 18, rowH - 6, true, mx, my, 20)
-        rect.option = option
-        menu.rects[i] = rect
+-- Closes the action menu if one is open.
+function Prompt:closeMenu()
+    if self.menu then self.menu:destroy() self.menu = nil end
+end
+
+--- Zone clicks are only meaningful for zone-selection prompts, which replace this.
+---@param _zone Place The clicked zone
+---@return boolean handled
+function Prompt:clickZone(_zone) return false end
+
+-- Per-frame refresh (the modal, when there is one, keeps its own state in sync).
+function Prompt:update()
+    if self.modal and self.modal.update then self.modal:update() end
+end
+
+-- Removes everything this prompt put on screen (menu and modal).
+function Prompt:destroy()
+    self:closeMenu()
+    if self.modal then self.modal:destroy() self.modal = nil end
+end
+
+-- Adds an "Other actions" button when some commands belong to cards that are not on the board (so they could never be
+-- clicked): they are listed in a dialog instead of being lost.
+function Prompt:addOrphanButton()
+    if not self.orphans or #self.orphans == 0 then return end
+    self.buttons[#self.buttons + 1] = {
+        label = ("Other actions (%d)"):format(#self.orphans), enabled = true,
+        -- Opens the dialog listing commands that could not be tied to a card on the board.
+        action = function() self:openOrphanDialog() end,
+    }
+end
+
+-- Lists the commands that have no card on the board in a choice dialog.
+function Prompt:openOrphanDialog()
+    local respond = self.env.respond
+    local options = {}
+    for i, entry in ipairs(self.orphans) do
+        options[i] = { label = nameOf(entry.item.code) .. ": " .. entry.label, value = entry.response }
+    end
+    options[#options + 1] = { label = "Back", value = false }
+    self.modal = Modals.choice({
+        title = "Other actions", options = options, width = Config.MODAL.CHOICE.WIDTH + 200,
+        -- Orphan command chosen: closes the dialog and sends the response if one was chosen. response: protocol bytes or nil.
+        onChoose = function(response)
+            if self.modal then self.modal:destroy() self.modal = nil end
+            if response then respond(response) end
+        end,
+    })
+end
+
+-- Writes the list of commands the core offered (and where each one landed on the board) to the duel log and, when
+-- Config.DEV.LOG_ACTIONS is set, to the file Config.DEV.ACTION_LOG in the save folder. kind: "idle" / "battle".
+function Prompt:logReport(kind)
+    local log = self.env.log
+    if log and #self.orphans > 0 then
+        log(("[%s] %d command(s) belong to cards that are not on the board; see \"Other actions\""):format(kind, #self.orphans))
+    end
+    if Config.DEV.LOG_ACTIONS and love.filesystem and love.filesystem.append then
+        local lines = { ("---- %s request for player %d ----"):format(kind, self.request.player) }
+        for _, line in ipairs(self.report) do lines[#lines + 1] = line end
+        love.filesystem.append(Config.DEV.ACTION_LOG, table.concat(lines, "\n") .. "\n")
     end
 end
 
--- Handles clicks on the popup menu; returns true if consumed.
-function Prompt:mousepressed(x, y, button)
-    local menu = self.menu
-    if not menu then return false end
-    if button == 1 and menu.rects then
-        for _, rect in ipairs(menu.rects) do
-            if gfx.inside(rect, x, y) then
-                self.menu = nil
-                self.env.respond(rect.option.response)
-                return true
-            end
-        end
-    end
-    self.menu = nil
-    return true
+-- Lines describing what the core offered for this request and how the UI mapped it (for the F3 overlay).
+function Prompt:debugReport()
+    local lines = { "request: " .. tostring(self.request.kind) .. "  title: " .. tostring(self:getTitle()) }
+    for _, line in ipairs(self.report or {}) do lines[#lines + 1] = line end
+    if #lines == 1 then lines[2] = "(no card commands in this request)" end
+    return lines
 end
 
 return Prompt
