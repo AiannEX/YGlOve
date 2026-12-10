@@ -6,14 +6,14 @@ local Button = require("src.ui.widgets.button")
 
 local Scene = {}
 Scene.__index = Scene
-
+-- the target describes what action we are trying to actually do; scene is the name of the .lua to load
 local ENTRIES = {
     { label = "Local Duel (hotseat)", target = "local", scene = "deckselect" },
     { label = "Host a Game", target = "host", scene = "deckselect" },
     { label = "Join a Game", target = "join", scene = "deckselect" },
     { label = "Settings", target = "setting", scene = "setting" },
     { label = "Edit Decks", target = "deckedit", scene = "deckedit" },
-    { label = "Quit", target = "quit" },
+    { label = "Quit", target = "quit", scene = nil},
 }
 
 -- Builds the title screen. switch: scene switcher from main.lua.

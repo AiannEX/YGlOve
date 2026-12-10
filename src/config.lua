@@ -214,7 +214,12 @@ Config.CARD = {
         MIN_FONT = 10, MAX_FONT = 24, FONT_DIVISOR = 6.5, NAME_PAD_X = 4, NAME_PAD_Y = 5, BORDER_ALPHA = 0.9,
     },
 }
-
+----------------------------------------------------------------------------------------------
+-- Game Settings Menu
+----------------------------------------------------------------------------------------------
+Config.SETTINGS = {
+    
+}
 ----------------------------------------------------------------------------------------------
 -- Animation (src/ui/sprite.lua; tweening is done by lib/flux.lua, so easing names are flux's:
 -- linear, quadin, quadout, quadinout, cubicin ... backin, elasticout ...)
