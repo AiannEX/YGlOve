@@ -26,6 +26,7 @@ local ygo = require("src.yglove")
 local flux = require("lib.flux")
 local Config = require("src.config")
 local UI = require("src.ui.ui")
+local gfx = require("src.ui.gfx")
 
 local scene
 local screenshot
@@ -103,7 +104,10 @@ local function drawSceneOverlay()
 end
 
 -- Draws the current scene: every widget is a FlexLove element, so FlexLove does the painting.
-function love.draw() UI.draw(nil, drawSceneOverlay) end
+function love.draw()
+    gfx.newFrame()
+    UI.draw(nil, drawSceneOverlay)
+end
 
 -- Mouse wheel. dx, dy: wheel movement. FlexLove gets it first (scrollable elements), then the scene.
 function love.wheelmoved(dx, dy)

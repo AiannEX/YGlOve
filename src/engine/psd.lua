@@ -1517,6 +1517,67 @@ function Layer:_getSource()
   return nil
 end
 
+-- Structure -------------------------------------------------------------------
+
+local function insertLayer(doc, parent, opts)
+  opts = opts or {}
+  assert(parent and parent.children, "psd: new layers can only be added to a group")
+  local rect = opts.rect or { 0, 0, doc.width, doc.height }
+  local L = setmetatable({
+    doc = doc, parent = parent, name = opts.name or "Layer", kind = "pixel",
+    visible = opts.visible ~= false, opacity = opts.opacity or 1, fillOpacity = 1,
+    clipping = not not opts.clipping, blendMode = opts.blendMode or "normal",
+    x = rect[1], y = rect[2], width = rect[3], height = rect[4],
+    effectsEnabled = true, _fxDirty = true, added = true,
+  }, Layer)
+  assert(BLEND_INDEX[L.blendMode], "psd: unknown blend mode '" .. tostring(L.blendMode) .. "'")
+
+  -- children are stored bottom -> top, so "above" a sibling is the next index
+  local ch = parent.children
+  local at = #ch + 1
+  local ref = opts.above or opts.below
+  if ref then
+    if type(ref) ~= "table" then ref = doc:_find(ref, parent) end
+    for i, c in ipairs(ch) do
+      if c == ref then at = opts.above and i + 1 or i; break end
+    end
+  end
+  table.insert(ch, at, L)
+  if opts.image then L:setImage(opts.image, opts.fit or "stretch", rect) end
+  doc:_invalidate()
+  return L
+end
+
+--- Add a new pixel layer to this group (see Doc:newLayer for opts).
+function Layer:newLayer(opts)
+  assert(self.kind == "group", "psd: layer '" .. self.name .. "' is not a group")
+  return insertLayer(self.doc, self, opts)
+end
+
+--- Clip this layer to the layer below it (Photoshop "Create Clipping Mask"), or release it.
+function Layer:setClipping(v)
+  v = not not v
+  if self.clipping ~= v then self.clipping = v; self.doc:_invalidate() end
+  return self
+end
+
+--- Remove this layer (or group) from the document.
+function Layer:remove()
+  local p = self.parent
+  if p and p.children then
+    for i, c in ipairs(p.children) do
+      if c == self then table.remove(p.children, i); break end
+    end
+  end
+  if self.added then
+    if self._replaceCanvas then self._replaceCanvas:release() end
+    if self._fxCanvas then self._fxCanvas:release() end
+  end
+  self.parent = nil
+  self.doc:_invalidate()
+  return self
+end
+
 function Layer:__tostring()
   return ("psd.Layer(%s %q%s)"):format(self.kind, self.name, self.visible and "" or ", hidden")
 end
@@ -1638,6 +1699,21 @@ function Doc:isVisible(q) return self:get(q).visible end
 function Doc:setText(q, text, opts) return self:get(q):setText(text, opts) end
 function Doc:getText(q) return self:get(q):getText() end
 function Doc:setImage(q, img, fit, rect) return self:get(q):setImage(img, fit, rect) end
+
+--- Add a new pixel layer. opts (all optional):
+--   parent   = group layer or its name/path (default: the top level of the document)
+--   name     = layer name (default "Layer")
+--   image    = Image/Canvas/any Drawable, or a file path
+--   fit      = how the image fills rect: "stretch" (default) | "cover" | "contain" | "none"
+--   rect     = {x, y, w, h} in document pixels (default: the whole document)
+--   above / below = sibling layer (or its name) to place the new layer next to (default: top of the group)
+--   clipping = true to clip it to the layer below (Photoshop clipping mask)
+--   visible, opacity, blendMode
+function Doc:newLayer(opts)
+  opts = opts or {}
+  local parent = opts.parent and self:get(opts.parent) or self.root
+  return insertLayer(self, parent, opts)
+end
 
 --- Show exactly one layer of a group and hide its siblings (handy for "pick one of" groups).
 function Doc:solo(q)

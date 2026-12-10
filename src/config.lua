@@ -29,6 +29,11 @@ Config.FONT = {
 
 Config.PATH = {
     PICS = "assets/pics",
+    PIC_DIRS = { -- folders under PICS by picture kind (see src/ui/gfx.lua)
+        official = "official",     -- artwork only, drawn into the card template
+        overframe = "overframe",   -- whole-card art clipped by the template's overframe mask
+        prerelease = "prerelease", -- finished card pictures, drawn as they are
+    },
     SLEEVES = { "assets/sleeve", "assets/pics/sleeve" },
     IGNORED_PIC_DIRS = { field = true, sleeve = true }, -- folders under PICS that hold something other than card art
     COVER_NAME = "cover",                               -- picture used as a card back when there is no sleeve
@@ -212,6 +217,16 @@ Config.CARD = {
     FRAME = { -- text frame used when there is no card picture
         INSET = 3, HEADER_ALPHA = 0.35, HEADER_HEIGHT = 0.34, HEADER_RADIUS = 2,
         MIN_FONT = 10, MAX_FONT = 24, FONT_DIVISOR = 6.5, NAME_PAD_X = 4, NAME_PAD_Y = 5, BORDER_ALPHA = 0.9,
+    },
+    FACE = { -- card faces built from the Photoshop template (src/ui/cardface.lua)
+        TEMPLATE = "assets/CardTemplate.psd",
+        FONT_DIRS = { "assets/fonts" },        -- fonts for the template's text layers
+        NAME_WIDTH = 408,                      -- template pixels the card name may use before it is squeezed
+        TYPE_WIDTH = 460,                      -- same for the "[ Type / Ability ]" line
+        PENDULUM_TEXT_LIMITS = { 190, 300 },   -- Pendulum Effect lengths that still fit the small / medium box
+        MIPMAPS = true,                        -- smoother when cards are drawn much smaller than the template
+        CACHE = 300,                           -- composed faces kept in memory (least recently drawn go first)
+        FRAME_BUDGET = 0.012,                  -- seconds per frame spent composing faces (at least one face per frame)
     },
 }
 ----------------------------------------------------------------------------------------------

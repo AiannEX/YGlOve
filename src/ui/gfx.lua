@@ -6,6 +6,7 @@ local db = require("src.engine.db")
 local Card = require("src.engine.card")
 local files = require("src.engine.files")
 local Config = require("src.config")
+local cardface = require("src.ui.cardface")
 
 ---Drawing helpers: fonts, colours, card faces and backs.
 ---@class GfxModule
@@ -88,29 +89,80 @@ end
 -- Card images
 ----------------------------------------------------------------------------------------------
 
-local images = {}
+-- Card pictures come in three kinds, by folder under assets/pics:
+--   official/    only the artwork: drawn into the card template (src/ui/cardface.lua)
+--   overframe/   whole-card art that spills over the frame: clipped into the template's overframe group
+--   prerelease/  (and any other folder) a finished card picture, drawn as it is
+-- A code with pictures in several folders uses the first of overframe, prerelease, official, other.
+-- Faces are composed lazily, within a time budget per frame (Config.CARD.FACE.FRAME_BUDGET), and the least recently
+-- drawn are dropped once more than Config.CARD.FACE.CACHE are held.
+local images = {} ---@type table<integer, {image: love.Image|love.Canvas|false, used: integer}>
+local imageCount = 0
 local picIndex, cover
+local frame, frameStart = 0, nil
 
 -- Folders under assets/pics that hold something other than card art (field backgrounds).
 gfx.ignoredPicDirs = Config.PATH.IGNORED_PIC_DIRS
 
--- Card art is found by file name (<code>.jpg/.jpeg/.png) anywhere under assets/pics, subfolders
--- included. Duplicates: the file closest to the root wins, and .jpg wins over .png.
+-- Index key function: strips jpg/jpeg/png extensions so images are looked up by base name. name: file name.
+local function picKey(name)
+    local base, ext = name:match("^(.+)%.(%w+)$")
+    if base and (ext:lower() == "jpg" or ext:lower() == "jpeg" or ext:lower() == "png") then return base end
+end
+
+-- Builds picIndex = { [kind] = { [code string] = path } } with kind "overframe", "prerelease", "official"
+-- or "other". Within a folder the file closest to its root wins, and .jpg wins over .png.
 local function indexPics()
-    picIndex = files.index(
-        Config.PATH.PICS,
-        -- Index key function: strips jpg/jpeg/png extensions so images are looked up by base name. name: file name.
-        function(name)
-            local base, ext = name:match("^(.+)%.(%w+)$")
-            if base and (ext:lower() == "jpg" or ext:lower() == "jpeg" or ext:lower() == "png") then return base end
-        end,
-        gfx.ignoredPicDirs
-    )
+    local root, dirs = Config.PATH.PICS, Config.PATH.PIC_DIRS
+    local skip = {}
+    for name in pairs(gfx.ignoredPicDirs) do skip[name] = true end
+    picIndex = {}
+    for kind, dir in pairs(dirs) do
+        skip[dir:lower()] = true
+        picIndex[kind] = files.index(root .. "/" .. dir, picKey, gfx.ignoredPicDirs)
+    end
+    picIndex.other = files.index(root, picKey, skip)
+end
+
+local PIC_ORDER = { "overframe", "prerelease", "official", "other" }
+
+-- Path and kind of the picture for a code, or nil.
+local function findPic(code)
+    if not picIndex then indexPics() end
+    local key = tostring(code)
+    for _, kind in ipairs(PIC_ORDER) do
+        local path = picIndex[kind] and picIndex[kind][key]
+        if path then return path, kind end
+    end
 end
 
 -- Forget the cached picture list and loaded images (call after adding pictures at runtime).
 function gfx.refreshPics()
-    picIndex, images, cover = nil, {}, nil
+    for _, entry in pairs(images) do
+        if entry.image then entry.image:release() end
+    end
+    picIndex, images, imageCount, cover = nil, {}, 0, nil
+end
+
+--- Call once at the start of every frame: card faces are composed a few per frame.
+function gfx.newFrame()
+    frame, frameStart = frame + 1, nil
+end
+
+-- Drops the least recently drawn images until at most Config.CARD.FACE.CACHE are held. Images drawn in
+-- the current frame are kept even past the limit.
+local function trimImages()
+    local limit = Config.CARD.FACE.CACHE
+    while imageCount > limit do
+        local oldestCode, oldest
+        for code, entry in pairs(images) do
+            if entry.used < frame and (not oldest or entry.used < oldest.used) then oldestCode, oldest = code, entry end
+        end
+        if not oldestCode then return end
+        if oldest.image then oldest.image:release() end
+        images[oldestCode] = nil
+        imageCount = imageCount - 1
+    end
 end
 
 -- Loads an image file, or returns nil when it cannot be read. path: path inside the game or save folder.
@@ -125,21 +177,42 @@ end
 ---@param code integer
 ---@return boolean
 function gfx.hasImage(code)
-    if not picIndex then indexPics() end
-    return picIndex[tostring(code)] ~= nil
+    return findPic(code) ~= nil
 end
 
---- Returns the card image for a code, or nil when there is none.
+-- Loads the picture of a code and, for official / overframe art, composes it into the card template.
+-- Returns the image, or false when there is none.
+local function buildImage(code)
+    local path, kind = findPic(code)
+    local image = path and loadImage(path)
+    if not image then return false end
+    if kind ~= "official" and kind ~= "overframe" then return image end
+    local card = db.getCard(code)
+    if not card or card.missing or not cardface.available() then return image end
+    local face = cardface.compose(card, image, kind)
+    if not face then return image end
+    image:release()
+    return face
+end
+
+--- Returns the card image for a code (a full card face), or nil when there is none, or while it waits
+--- for its turn to be composed (see gfx.newFrame).
 ---@param code integer
----@return love.Image|nil
+---@return love.Image|love.Canvas|nil
 function gfx.cardImage(code)
     local cached = images[code]
-    if cached ~= nil then return cached or nil end
-    if not picIndex then indexPics() end
-    local path = picIndex[tostring(code)]
-    local image = path and loadImage(path) or false
-    images[code] = image
-    return image or nil
+    if cached then
+        cached.used = frame
+        return cached.image or nil
+    end
+    -- at least one picture per frame, more while the frame's budget lasts
+    local now = love.timer.getTime()
+    if frameStart and now - frameStart >= Config.CARD.FACE.FRAME_BUDGET then return nil end
+    frameStart = frameStart or now
+    images[code] = { image = buildImage(code), used = frame }
+    imageCount = imageCount + 1
+    trimImages()
+    return images[code].image or nil
 end
 
 ----------------------------------------------------------------------------------------------
@@ -211,7 +284,7 @@ local function sleeveImage(name)
     end
     if cover == nil then
         if not picIndex then indexPics() end
-        local path = picIndex[Config.PATH.COVER_NAME]
+        local path = picIndex.other[Config.PATH.COVER_NAME]
         cover = path and loadImage(path) or false
     end
     return cover or nil
